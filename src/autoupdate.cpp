@@ -48,6 +48,7 @@ static bool install(const String &url, size_t size, const String &md5) {
   http.end();
   if (!Update.end(true) || (size && written != size)) {
     status = "Update failed: " + String(Update.errorString()) + " (" + String((unsigned)written) + " bytes)";
+    Update.abort();  // so a retry can start a fresh image
     otaBusy = false;
     return false;
   }
@@ -65,11 +66,16 @@ String checkForUpdate() {
   if (!ver.length() || !bin.length()) return status = "Update check failed: bad manifest";
   if (ver == FW_VERSION) return status = "Up to date (" + ver + ")";
   Serial.printf("[update] %s -> %s\n", FW_VERSION, ver.c_str());
-  status = "Downloading " + ver;
-  if (install(bin, size, md5)) {
-    status = "Installed " + ver + ", restarting";
-    delay(1500);
-    ESP.restart();
+  // the first TLS connection to GitHub's file host sometimes fails (HTTP -1); a missed nightly check would
+  // otherwise wait a whole day, so try a few times
+  for (int attempt = 1; attempt <= 3; attempt++) {
+    status = "Downloading " + ver + (attempt > 1 ? " (try " + String(attempt) + ")" : String(""));
+    if (install(bin, size, md5)) {
+      status = "Installed " + ver + ", restarting";
+      delay(1500);
+      ESP.restart();
+    }
+    if (attempt < 3) delay(10000 * attempt);
   }
   return status;
 }
