@@ -152,6 +152,8 @@ String cardLabel(const Card &c) {
     case CARD_NEXTGAME: return "Next game: " + c.title;
     case CARD_HIGHLIGHT: return "Top performer: " + c.title;
     case CARD_FPTS: return "Fantasy points";
+    case CARD_YSCORES: return "Fantasy league scoreboard";
+    case CARD_YSTAND: return "Fantasy league standings";
     case CARD_VISUALIZER: return "Sound visualizer";
     case CARD_LIFE: return "Game of Life";
     case CARD_FLIGHTS: return "Planes overhead";
@@ -175,6 +177,7 @@ String cardLabel(const Card &c) {
     case CARD_DRIVE: return "Drive time";
     case CARD_LOTTO: return "Powerball";
     case CARD_PICKEM: return "Pick'em";
+    case CARD_NOISE: return "Noise meter";
   }
   return c.key;
 }

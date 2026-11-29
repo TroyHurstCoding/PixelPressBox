@@ -22,6 +22,12 @@ extern String webStatusLine;        // shown at the top of the phone page (set b
 // pin one card (or "" = rotate through all). Set by the phone page, applied by the main loop.
 extern String webPinRequest;
 extern volatile bool webPinChanged;
+// show one card now without pinning it (/jump?k=drive). Applied by the main loop.
+extern String webJumpRequest;
+extern volatile bool webJumpChanged;
+// drive time for the phone page: numbers plus, when there are none, why (set by netTask under the data lock)
+extern String webDriveJson;
+extern volatile bool webDriveRefresh;  // /drive?refresh=1: ask TomTom again now
 extern volatile bool webCheckUpdate;  // "Check for update" pressed
 extern volatile int webGameCmd;       // -2 nothing, -1 stop the game, 0..6 play that game, 99 open the games menu
 extern volatile int webSandCmd;       // -1 nothing, 0 stop the sand timer, N start an N-second one

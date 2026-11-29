@@ -13,3 +13,7 @@ bool micPresent();
 void micUse(bool spectrum, bool claps);
 int micBands(uint8_t *out, int n);  // 16 bands, low to high, 0-255
 bool micTakeDoubleClap();
+// sound level + sudden loud sounds (a bang, a shout), only while asked for; the clock's own sounds don't count
+void micListen(bool on);
+float micLevelDb();   // room level, approximate dB SPL (125 ms average; mic.meter_offset corrects it)
+bool micTakeLoud();   // true once per loud sound

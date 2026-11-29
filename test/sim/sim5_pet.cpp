@@ -56,5 +56,13 @@ int main() {
   run(k3, false, 30, false, false, -1.0f, true); dump("P8_chase_b");
   PetState kd = mk(now, 4, 2, 50, 60, 10);
   run(kd, false, 60, false, false, 0, false); dump("P9_kid_sleepy");
+  PetState gs = mk(now, 10, 3, 10, 90, 90);
+  run(gs, false, 30, false, false, 0, false);
+  petStartle();
+  run(gs, false, 7, false, false, 0, false); dump("P10_startled_jump");
+  PetState as = mk(now, 9, 3, 30, 60, 80);
+  run(as, true, 30, false, false, 0, false);
+  petStartle();
+  run(as, true, 10, false, false, 0, false); dump("P10b_startled_awake_at_night");
   return 0;
 }

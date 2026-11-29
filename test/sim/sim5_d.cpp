@@ -89,23 +89,26 @@ int main() {
   // news
   NewsItem n; n.league = "NFL"; n.why = "BUF"; n.color = 0x1F5FBF; n.published = real - 300;
   n.headline = "Bills sign OT Dion Dawkins to 3-year extension through 2029";
-  for (int f : {0, 2, 4, 6, 20}) { drawNewsBanner(n, f, f * 3); dump((std::string("D5_banner_f") + std::to_string(f)).c_str()); }
+  // scrollX as main.cpp passes it: where the first letter is, 64 while dropping in, then counting down
+  for (int f : {0, 2, 4, 6, 20}) { drawNewsBanner(n, f, f < 8 ? 64 : 64 - (f - 8) * 4); dump((std::string("D5_banner_f") + std::to_string(f)).c_str()); }
+  drawNewsBanner(n, 200, 4); dump("D5_banner_start");
+  drawNewsBanner(n, 300, -200); dump("D5_banner_end");
   std::vector<NewsItem> items;
   items.push_back(n);
   NewsItem n2; n2.league = "NBA"; n2.why = "LAL"; n2.color = 0x7B3FA0; n2.published = real - 2 * 3600 - 100; n2.headline = "Lakers trade rumors heat up ahead of deadline"; items.push_back(n2);
   NewsItem n3; n3.league = "NFL"; n3.why = "J.ALLEN"; n3.color = 0x1F5FBF; n3.published = real - 26 * 3600; n3.headline = "Josh Allen limited in practice Wednesday with elbow soreness"; items.push_back(n3);
   NewsItem n4; n4.league = "MLB"; n4.why = "LAD"; n4.color = 0x005A9C; n4.published = real - 50 * 60; n4.headline = "Dodgers re-sign Teoscar Hernandez"; items.push_back(n4);
   drawNewsList(items, 0, 0); dump("D5_list_sel0");
-  drawNewsList(items, 2, 20); dump("D5_list_sel2");
+  drawNewsList(items, 2, 16); dump("D5_list_sel2");
 
   // last play
   Game g = mkGame("401", "nfl", 'i', "BUF", 0x00338D, 17, "MIA", 0x008E97, 14);
   g.detail = "4:12 - 3rd"; g.down = "3rd & 7"; g.spot = "MIA 35"; g.poss = g.away.id; g.hasSit = true;
   g.lastPlay = "J.Allen pass deep left to K.Coleman for 18 yards to the MIA 35, 1st down";
-  drawLastPlay(g, 0); dump("D6_lastplay_nfl");
-  drawLastPlay(g, 120); dump("D6_lastplay_nfl_scrolled");
+  drawLastPlay(g, 1); dump("D6_lastplay_nfl");
+  drawLastPlay(g, -120); dump("D6_lastplay_nfl_scrolled");
   g.redzone = true; g.down = "2nd & Goal"; g.spot = "MIA 4"; g.poss = g.home.id;
-  drawLastPlay(g, 40); dump("D6_lastplay_redzone");
+  drawLastPlay(g, 1); dump("D6_lastplay_redzone");
   Game gm = mkGame("402", "mlb", 'i', "LAD", 0x005A9C, 3, "SF", 0xFD5A1E, 2);
   gm.detail = "Bot 7th"; gm.outs = 2; gm.balls = 3; gm.strikes = 2; gm.lastPlay = "Ohtani singles on a line drive to center field";
   drawLastPlay(gm, 0); dump("D6_lastplay_mlb");

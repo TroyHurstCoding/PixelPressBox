@@ -157,6 +157,8 @@ bool loadSettings(const char *path) {
   c.historyGentle = cards["on_this_day_gentle"] | c.historyGentle;
   c.teamsPresence = d["outlook"]["teams_presence"] | c.teamsPresence;
   c.updatePassword = d["update_password"] | c.updatePassword.c_str();
+  c.updatePassword.trim();
+  if (!c.updatePassword.length()) c.updatePassword = "pixelpressbox";  // never leave the upload page open
   c.autoUpdate = d["auto_update"]["enabled"] | c.autoUpdate;
   c.autoUpdateHour = d["auto_update"]["hour"] | c.autoUpdateHour;
   c.autoUpdateManifest = d["auto_update"]["manifest"] | c.autoUpdateManifest.c_str();
@@ -191,6 +193,9 @@ bool loadSettings(const char *path) {
   c.cardLife = cards["game_of_life"] | c.cardLife;
   c.cardFlights = cards["planes"] | c.cardFlights;
   c.cardFpts = cards["fantasy_points"] | c.cardFpts;
+  c.cardYahooMatchup = cards["yahoo_matchup"] | c.cardYahooMatchup;
+  c.cardYahooScores = cards["yahoo_scoreboard"] | c.cardYahooScores;
+  c.cardYahooStandings = cards["yahoo_standings"] | c.cardYahooStandings;
   if (d["world_clocks"].is<JsonArrayConst>()) {
     c.worldClocks.clear();
     for (JsonObjectConst w : d["world_clocks"].as<JsonArrayConst>()) {
@@ -205,6 +210,8 @@ bool loadSettings(const char *path) {
   c.clapControl = d["mic"]["clap_control"] | c.clapControl;
   String sens = d["mic"]["sensitivity"] | "high";
   c.micGain = sens == "low" ? 0x16 : sens == "medium" ? 0x18 : sens == "max" ? 0x1C : 0x1A;
+  c.micReact = d["mic"]["react"] | c.micReact;
+  c.micCal = std::max(-30.0f, std::min(30.0f, d["mic"]["meter_offset"] | c.micCal));
   c.flightRadiusKm = d["planes"]["radius_km"] | c.flightRadiusKm;
   c.golfTour = d["golf"]["tour"] | c.golfTour.c_str();
   JsonObjectConst fp = d["fantasy_points"];
@@ -250,6 +257,7 @@ bool loadSettings(const char *path) {
   c.cardDrive = cards["drive_time"] | c.cardDrive;
   c.cardLotto = cards["powerball"] | c.cardLotto;
   c.cardPickem = cards["pickem"] | c.cardPickem;
+  c.cardNoise = cards["noise_meter"] | c.cardNoise;
   c.flapSound = cards["split_flap_sound"] | c.flapSound;
   JsonObjectConst lw = d["life_in_weeks"];
   String born = lw["birthday"] | "";        // "1994-07-12"
@@ -304,8 +312,13 @@ bool loadSettings(const char *path) {
   c.driveLabel = dt["label"] | c.driveLabel.c_str();
   c.driveLabel.toUpperCase();
   c.driveAddress = dt["address"] | "";
+  c.driveAddress.trim();
   c.driveLat = dt["lat"] | 0.0f;
   c.driveLon = dt["lon"] | 0.0f;
+  c.driveFromAddress = dt["from_address"] | "";
+  c.driveFromAddress.trim();
+  c.driveFromLat = dt["from_lat"] | 0.0f;
+  c.driveFromLon = dt["from_lon"] | 0.0f;
   c.driveFrom = dt["from_hour"] | c.driveFrom;
   c.driveTo = dt["to_hour"] | c.driveTo;
   c.pickem.clear();

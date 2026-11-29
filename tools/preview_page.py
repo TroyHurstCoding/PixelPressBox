@@ -52,7 +52,12 @@ class H(BaseHTTPRequestHandler):
                                         "ms": "Not signed in", "fw": "preview | Up to date (preview)"}))
         if p == "/cards":
             return self.out(json.dumps({"pinned": STATE["pin"], "cards": [
-                {"k": "clock", "l": "Clock"}, {"k": "nfl:1", "l": "LV @ KC (nfl)"}, {"k": "fire", "l": "Fireplace"}]}))
+                {"k": "clock", "l": "Clock"}, {"k": "nfl:1", "l": "LV @ KC (nfl)"}, {"k": "fire", "l": "Fireplace"}, {"k": "drive", "l": "Drive time"}]}))
+        if p == "/drive":  # a made-up route
+            import time
+            return self.out(json.dumps({"ok": True, "status": "", "label": "HOME", "to": "100 Main St, Burbank CA",
+                                        "from": "", "minutes": 34, "typical": 26, "delay": 8, "miles": 14.0,
+                                        "at": int(time.time()) - 240, "priority_from": 16, "priority_to": 19}))
         if p == "/sounds":
             return self.out(json.dumps(["td", "fg", "xp", "run", "score", "win", "chime", "focus", "startup"]))
         if p == "/motion":

@@ -43,6 +43,8 @@ int main() {
     dump("B1_eyes_hearts");
     for (int fr = 0; fr < 50; fr++) drawEyes(fr, 0, 0, 2);
     dump("B1_eyes_sleepy");
+    for (int fr = 50; fr < 58; fr++) drawEyes(fr, 0, 0, 3);
+    dump("B1_eyes_startled");
     int d2 = 0;
     for (int fr = 50; fr < 600 && !d2; fr++) {
       drawEyes(fr, 0, 0, 2);

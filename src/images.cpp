@@ -174,17 +174,25 @@ int playNextImage(uint32_t dwellMs, int (*wait)(uint32_t)) {
   return r;
 }
 
-// The Yule Log footage is a bright video; on LEDs it looks washed out. Deepen it: a gamma curve pulls the
-// mid-tones down (embers stay dark red, only the flame cores stay bright) and a little extra saturation.
-static uint8_t fireCurve[256];
+// The Yule Log footage is a camera video: on LEDs its browns and greys look muddy, and dark browns turn olive
+// (RGB565 drops red's low bits before green's). Recolour it by brightness through a fire palette instead:
+// black -> ember red -> orange -> yellow -> pale yellow core. Logs become dark-red silhouettes, flames glow.
+static uint16_t fireLut[256];  // luminance -> RGB565
+static void fireLutInit() {
+  static const uint8_t st[][4] = {{0, 0, 0, 0},       {26, 28, 3, 0},     {64, 105, 18, 0},  {107, 190, 52, 0},
+                                  {153, 250, 105, 5}, {199, 255, 165, 30}, {235, 255, 210, 90}, {255, 255, 232, 150}};
+  for (int i = 0; i < 256; i++) {
+    int k = 0;
+    while (k < 6 && i > st[k + 1][0]) k++;
+    int span = st[k + 1][0] - st[k][0], f = i - st[k][0];
+    int rgb[3];
+    for (int c = 0; c < 3; c++) rgb[c] = st[k][c + 1] + (st[k + 1][c + 1] - st[k][c + 1]) * f / span;
+    fireLut[i] = (uint16_t)(((rgb[0] & 0xF8) << 8) | ((rgb[1] & 0xFC) << 3) | (rgb[2] >> 3));
+  }
+}
 static uint16_t fireTone(uint16_t c) {
   int r = ((c >> 11) & 0x1F) * 255 / 31, g = ((c >> 5) & 0x3F) * 255 / 63, b = (c & 0x1F) * 255 / 31;
-  int l = (r * 3 + g * 6 + b) / 10;  // saturate: push each channel away from the grey level
-  r = std::min(255, std::max(0, l + (r - l) * 13 / 10));
-  g = std::min(255, std::max(0, l + (g - l) * 13 / 10));
-  b = std::min(255, std::max(0, l + (b - l) * 13 / 10));
-  r = fireCurve[r], g = fireCurve[g], b = fireCurve[b];
-  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+  return fireLut[(r * 3 + g * 6 + b) / 10];
 }
 static void fireDraw(GIFDRAW *d) {
   int y = d->iY + d->y;
@@ -202,17 +210,19 @@ int playYuleLog(uint32_t dwellMs, int (*wait)(uint32_t)) {
   AnimatedGIF *gif = new (ps_malloc(sizeof(AnimatedGIF))) AnimatedGIF();
   gif->begin(GIF_PALETTE_RGB565_LE);
   int r = 0;
-  if (!fireCurve[255])
-    for (int i = 0; i < 256; i++) fireCurve[i] = (uint8_t)(255.0f * powf(i / 255.0f, 1.9f) + 0.5f);
+  if (!fireLut[255]) fireLutInit();
   if (gif->open((uint8_t *)YULE_GIF, sizeof(YULE_GIF), fireDraw)) {
     offX = offY = 0;
     memset(canvas, 0, W * H * 2);
     uint32_t t0 = millis();
     while (!r && millis() - t0 < dwellMs) {
+      uint32_t f0 = millis();
       int delayMs = 0;
       if (!gif->playFrame(false, &delayMs)) gif->reset();
       displayBlit565(canvas);
-      r = wait(delayMs > 10 ? delayMs : 100);
+      // the decode + panel flip already took part of the frame time; wait only for the rest (true 10 fps)
+      uint32_t want = delayMs > 10 ? delayMs : 100, spent = millis() - f0;
+      r = wait(spent + 5 < want ? want - spent : 5);
     }
     gif->close();
   }

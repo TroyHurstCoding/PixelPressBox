@@ -40,10 +40,31 @@ struct Path { char s[96]; };
 static bool interrupted() { return uxQueueMessagesWaiting(requests) > 0; }
 
 // ---- resampler: streams stereo blocks at any rate out to the I2S port at 48 kHz
+// Each clip fades in over its first 2 ms and out over 2 ms after its last sample (or when a new clip cuts it
+// off): a clip that starts or stops mid-wave otherwise clicks.
+static const int FADE = 96;  // frames at 48 kHz = 2 ms
 struct Resampler {
   uint32_t step = 1 << 16, pos = 0;
   int16_t prevL = 0, prevR = 0;
-  void reset(uint32_t rate) { step = (uint32_t)(((uint64_t)rate << 16) / OUT_RATE); pos = 0; prevL = prevR = 0; }
+  int32_t lastL = 0, lastR = 0;  // last samples sent, for the fade-out
+  int fadeIn = 0;
+  void reset(uint32_t rate) {
+    step = (uint32_t)(((uint64_t)rate << 16) / OUT_RATE);
+    pos = 0;
+    prevL = prevR = 0;
+  }
+  void start(uint32_t rate) {  // a new clip (reset() alone is also used when an MP3 changes rate mid-stream)
+    reset(rate);
+    fadeIn = 0;
+  }
+  void tail() {  // ramp whatever was last sent down to silence
+    for (int i = 0; i < FADE; i++) {
+      outBuf[2 * i] = (int16_t)(lastL * (FADE - 1 - i) / FADE);
+      outBuf[2 * i + 1] = (int16_t)(lastR * (FADE - 1 - i) / FADE);
+    }
+    i2s.write((const uint8_t *)outBuf, FADE * 4);
+    lastL = lastR = 0;
+  }
   // frame index 0 is the last frame of the previous block, 1..n are this block's frames
   void push(const int16_t *in, int n) {
     if (n <= 0) return;
@@ -55,8 +76,16 @@ struct Resampler {
       int32_t aL = i ? in[2 * (i - 1)] : prevL, aR = i ? in[2 * (i - 1) + 1] : prevR;
       int32_t l = aL + (((in[2 * i] - aL) * f) >> 16);
       int32_t r = aR + (((in[2 * i + 1] - aR) * f) >> 16);
-      outBuf[2 * out] = (int16_t)((l * g) >> 15);
-      outBuf[2 * out + 1] = (int16_t)((r * g) >> 15);
+      l = (l * g) >> 15;
+      r = (r * g) >> 15;
+      if (fadeIn < FADE) {
+        l = l * fadeIn / FADE;
+        r = r * fadeIn / FADE;
+        fadeIn++;
+      }
+      outBuf[2 * out] = (int16_t)l;
+      outBuf[2 * out + 1] = (int16_t)r;
+      lastL = l, lastR = r;
       out++;
       pos += step;
     }
@@ -96,7 +125,7 @@ static void playWav(File &f) {
     Serial.printf("[sound] unsupported wav (fmt %u, %u ch, %u bit)\n", fmt, ch, bits);
     return;
   }
-  rs.reset(rate);
+  rs.start(rate);
   const int bytesPerFrame = ch * bits / 8;
   uint8_t *raw = (uint8_t *)outBuf;  // outBuf is free until push(), and bigger than a block of input
   while (left && !interrupted()) {
@@ -130,6 +159,7 @@ static void playMp3(File &f) {
   else
     f.seek(0);
   mp3dec_init(mp3);
+  rs.start(OUT_RATE);
   size_t have = 0;
   uint32_t rate = 0;
   bool eof = false;
@@ -156,11 +186,12 @@ static void playMp3(File &f) {
 // ---------------------------------------------------------------- microphones (ES7210, I2C 0x40)
 // The ES7210 shares the speaker's I2S clocks, so it is set to plain 16-bit I2S (mics 1 and 2 as left/right)
 // instead of the 4-slot TDM of Seengreat's demo. One task reads it and keeps a 16-band spectrum for the
-// visualizer and listens for two claps.
+// visualizer, listens for two claps, measures the room's sound level and notices sudden loud sounds.
 static const uint8_t ES7210 = 0x40;
 static bool micFound = false;
-static volatile bool wantSpectrum = false, wantClaps = false;
-static volatile bool doubleClap = false;
+static volatile bool wantSpectrum = false, wantClaps = false, wantLevel = false;
+static volatile bool doubleClap = false, loudSound = false;
+static volatile float levelDbfs = -100;  // 125 ms ("fast") average, dB below full scale
 static uint8_t bandsOut[16];
 static uint32_t lastPlayEnd = 0;
 
@@ -243,6 +274,8 @@ static void micTask(void *) {
   float floorRms = 200, peakDb = 60, smooth[16] = {0};
   uint32_t onsetAt = 0, firstClap = 0;
   float onsetRms = 0;
+  float power = 0, bgDb = -60;  // fast-weighted power; slow background level for the loud-sound detector
+  uint32_t lastLoud = 0;
   int edges[17];
   for (int i = 0; i <= 16; i++) edges[i] = std::max(2, (int)lroundf(150 * powf(12000.0f / 150, i / 16.0f) / (48000.0f / N)));
   for (;;) {
@@ -252,7 +285,7 @@ static void micTask(void *) {
       vTaskDelay(10);
       continue;
     }
-    if (!wantSpectrum && !wantClaps) continue;  // keep draining so the input never backs up
+    if (!wantSpectrum && !wantClaps && !wantLevel) continue;  // keep draining so the input never backs up
     // mono, level
     float sum2 = 0, peak = 0;
     memmove(hist, hist + frames, (N - frames) * sizeof(float));
@@ -264,6 +297,16 @@ static void micTask(void *) {
     }
     float rms = sqrtf(sum2 / frames);
     uint32_t now = millis();
+    if (wantLevel) {
+      const float a = 0.923f;  // exp(-10 ms / 125 ms)
+      power = power * a + rms * rms * (1 - a);
+      levelDbfs = 10 * log10f(power / (32768.0f * 32768.0f) + 1e-10f);
+      float blockDb = 20 * log10f(rms / 32768.0f + 1e-5f);
+      bool ours = playing || now - lastPlayEnd < 800;  // our own speaker doesn't count
+      // a bang, a shout, a dropped pan: 18 dB over the room's usual level, at least normal-voice loud
+      if (!ours && blockDb > bgDb + 18 && blockDb > -45 && now - lastLoud > 2500) loudSound = true, lastLoud = now;
+      if (!ours) bgDb += (std::min(blockDb, bgDb + 10) - bgDb) * (blockDb < bgDb ? 0.02f : 0.004f);
+    }
     if (wantClaps) {
       bool quiet = !playing && now - lastPlayEnd > 800;  // our own speaker doesn't count
       if (onsetAt && now - onsetAt >= 60) {  // a clap dies away fast; a voice or music doesn't
@@ -303,6 +346,19 @@ void micUse(bool spectrum, bool claps) {
   wantSpectrum = spectrum;
   wantClaps = claps;
 }
+void micListen(bool on) {
+  if (on && !wantLevel) loudSound = false, levelDbfs = -100;
+  wantLevel = on;
+}
+float micLevelDb() {
+  // ES7210 full scale is about 131 dB SPL with the PGA at 0 dB (typical -38 dBV/Pa mic); each PGA step is 3 dB
+  return levelDbfs + 131 - (CFG.micGain & 0x0F) * 3 + CFG.micCal;
+}
+bool micTakeLoud() {
+  bool l = loudSound;
+  loudSound = false;
+  return l;
+}
 int micBands(uint8_t *out, int n) {
   n = std::min(n, 16);
   memcpy(out, bandsOut, n);
@@ -328,6 +384,7 @@ static void audioTask(void *) {
     s.toLowerCase();
     if (s.endsWith(".mp3")) playMp3(f);
     else playWav(f);
+    rs.tail();
     f.close();
     lastPlayEnd = millis();
     playing = uxQueueMessagesWaiting(requests) > 0;
@@ -343,7 +400,9 @@ bool soundBegin() {
     Serial.println("[sound] ES8311 codec not found");
     return false;
   }
-  codec.setVolume(100);
+  // The codec's own volume at 0 dB (register 0x32 = 0xBF; this library maps 75 -> 0xBF). setVolume(100) is 0xFF =
+  // +32 dB, which made even volume 3 of 21 near full scale and clipped. The 0-21 setting scales below this.
+  codec.setVolume(75);
   codec.setBitsPerSample(16);
   micFound = micInit();  // the codec's begin() started the I2C bus
   Serial.printf("[sound] microphones %s\n", micFound ? "found" : "not found");
@@ -389,6 +448,7 @@ static String findFile(const String &base) {
 
 bool soundPlay(const String &name, const String &team) {
   if (!ready || !CFG.soundOn) return false;
+  if (playing && (name == "flap" || name == "xp")) return false;  // a click never cuts off a horn or a chime
   // team-specific sound wins: /sounds/LV_td.mp3, then /sounds/td.mp3
   String path = team.length() ? findFile(team + "_" + name) : "";
   if (!path.length()) path = findFile(name);

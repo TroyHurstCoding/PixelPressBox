@@ -31,7 +31,7 @@ void drawLifeWeeks(time_t now, int birthYear, int birthMonth, int birthDay, int 
 // ---------------------------------------------------------------- render5b: toys
 // robot eyes: two big rounded eyes, pupils follow (gx, gy) gravity in g (screen terms); blink every few seconds;
 // mood: 0 normal, 1 excited (wide, sparkles; e.g. a favorite scored), 2 sleepy (half closed, at night).
-void drawEyes(int frame, float gx, float gy, int mood);
+void drawEyes(int frame, float gx, float gy, int mood);  // mood 0 normal, 1 excited, 2 sleepy, 3 startled
 // magic 8 ball: idle = an "8" ball with "SHAKE ME"/"ASK"; shaken = true on the frame the clock was shaken (or
 // tapped), the triangle floats up out of dark blue liquid with a random answer (classic 20 answers) and stays.
 void drawEightBall(int frame, bool shaken);

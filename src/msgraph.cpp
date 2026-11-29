@@ -15,15 +15,24 @@ static bool pending = false;
 
 static String authority() { return "https://login.microsoftonline.com/" + CFG.msTenant + "/oauth2/v2.0/"; }
 
+// The refresh token, read from flash once and kept in memory: msSignedIn() is asked on every pass of the network
+// loop, and reading a missing key each time spammed the log with NOT_FOUND errors.
+static String rtCache;
+static bool rtLoaded = false;
 static String loadRefresh() {
+  if (rtLoaded) return rtCache;
   Preferences p;
-  p.begin("ms", true);
-  String rt = p.getString("rt", "");
-  p.end();
-  return rt;
+  if (p.begin("ms", true)) {
+    if (p.isKey("rt")) rtCache = p.getString("rt", "");
+    p.end();
+  }
+  rtLoaded = true;
+  return rtCache;
 }
 
 static void saveRefresh(const String &rt) {
+  rtCache = rt;
+  rtLoaded = true;
   Preferences p;
   p.begin("ms", false);
   if (rt.length()) p.putString("rt", rt);

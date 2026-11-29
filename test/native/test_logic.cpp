@@ -532,8 +532,10 @@ static void test_batch3() {
     std::vector<String> saved = {"Home", "Office", "Cabin"}, seen = {"Neighbor", "Office", "Home", "Home"};
     std::vector<int> rssi = {-40, -55, -80, -70};
     std::vector<int> order = wifiTryOrder(saved, seen, rssi);
-    assert(order.size() == 2 && order[0] == 1 && order[1] == 0);   // Office (-55), then Home (best of -80/-70)
-    assert(wifiTryOrder(saved, {"Neighbor"}, {-40}).empty());
+    // Office (-55), then Home (best of -80/-70), then Cabin (not seen: maybe hidden)
+    assert(order.size() == 3 && order[0] == 1 && order[1] == 0 && order[2] == 2);
+    std::vector<int> blind = wifiTryOrder(saved, {"Neighbor"}, {-40});  // nothing seen (or the scan failed)
+    assert(blind.size() == 3 && blind[0] == 0 && blind[1] == 1 && blind[2] == 2);
   }
   // OpenTDB url3986 text
   assert(urlDecode("Who%20painted%20%22The%20Starry%20Night%22%3F") == "Who painted \"The Starry Night\"?");

@@ -10,9 +10,11 @@ int displayRotation();
 void displaySetBrightness(uint8_t b);
 void drawMessage(const String &l1, const String &l2 = "", uint32_t color = 0xFFFFFF);
 void drawTapMenu(int sel, const char *const *items, int n);   // up to 4 rows, the chosen one in yellow
+// one entry of a long list: title on top, the entry (drawn at x, for scrolling long names) in the middle, < 3/12 >
+void drawPickMenu(const String &title, const String &label, int idx, int n, int x);
 void drawGame(const Game &g, time_t now, bool altPhase);
 void drawClock(time_t now, const String &sub, uint32_t subColor);
-void drawYahoo(const Card &c);
+void drawYahoo(const Card &c, bool alt = false);  // alt: win probability instead of projection
 void drawCelebrateFrame(const String &abbr, const String &text, uint32_t bg, uint32_t fg);
 // fantasy scroller: draw one frame with text offset x
 void drawScrollFrame(const String &title, uint32_t titleColor, const String &text, int x);

@@ -28,6 +28,10 @@ volatile bool webDeskChanged = false;
 String webStatusLine;
 String webPinRequest;
 volatile bool webPinChanged = false;
+String webJumpRequest;
+volatile bool webJumpChanged = false;
+String webDriveJson = "{\"ok\":false,\"status\":\"Checking...\"}";
+volatile bool webDriveRefresh = false;
 volatile bool webCheckUpdate = false;
 volatile int webGameCmd = -2;
 String webCardsJson = "{\"pinned\":\"\",\"cards\":[]}";
@@ -59,9 +63,53 @@ static String soundsJson() {
   return out;
 }
 
+// Keys, secrets and tokens never leave the clock: /config sends SAVED_MARK in their place (anyone on the WiFi
+// can open the page), and /save puts the stored value back wherever the mark comes back unchanged.
+static const char *SAVED_MARK = "(saved on the clock)";
+static const char *const SECRET_PATHS[][2] = {
+    {"yahoo", "client_secret"}, {"yahoo", "refresh_token"},   {"spotify", "client_secret"},
+    {"spotify", "refresh_token"}, {"drive_time", "tomtom_key"}, {nullptr, "update_password"}};
+
+static JsonVariant secretAt(JsonDocument &d, const char *obj, const char *key) {
+  if (!obj) return d[key].as<JsonVariant>();  // a missing key gives a null variant (left alone by the callers)
+  JsonObject o = d[obj].as<JsonObject>();
+  return o.isNull() ? JsonVariant() : o[key].as<JsonVariant>();
+}
+
+static String maskedConfig() {
+  String text = readConfigText();
+  JsonDocument d;
+  if (deserializeJson(d, text) || !d.is<JsonObject>()) return text;  // broken file: the page needs it as-is to fix it
+  for (auto &p : SECRET_PATHS) {
+    JsonVariant v = secretAt(d, p[0], p[1]);
+    if (!v.isNull() && v.is<const char *>() && strlen(v.as<const char *>())) v.set(SAVED_MARK);
+  }
+  String out;
+  serializeJsonPretty(d, out);
+  return out;
+}
+
 static void handleSave() {
   if (!server.hasArg("cfg")) return server.send(400, "text/plain", "missing cfg");
-  if (!writeConfigText(server.arg("cfg"))) return server.send(400, "text/plain", "Not saved: that isn't valid JSON.");
+  String text = server.arg("cfg");
+  JsonDocument in;
+  if (deserializeJson(in, text) || !in.is<JsonObject>()) return server.send(400, "text/plain", "Not saved: that isn't valid JSON.");
+  JsonDocument old;
+  bool oldOk = !deserializeJson(old, readConfigText()) && old.is<JsonObject>();
+  bool restored = false;
+  for (auto &p : SECRET_PATHS) {
+    JsonVariant v = secretAt(in, p[0], p[1]);
+    if (v.isNull() || !v.is<const char *>() || strcmp(v.as<const char *>(), SAVED_MARK)) continue;
+    JsonVariant o = oldOk ? secretAt(old, p[0], p[1]) : JsonVariant();
+    if (!o.isNull() && o.is<const char *>()) v.set(o.as<const char *>());
+    else v.set("");  // nothing stored to put back
+    restored = true;
+  }
+  if (restored) {
+    text = "";
+    serializeJsonPretty(in, text);
+  }
+  if (!writeConfigText(text)) return server.send(400, "text/plain", "Not saved: the card couldn't be written.");
   server.send(200, "text/plain", "Saved. Restarting...");
   webWantsRestart = true;
 }
@@ -83,7 +131,7 @@ void webBegin() {
   });
   server.on("/", HTTP_GET, handleRoot);
   server.on("/save", HTTP_POST, handleSave);
-  server.on("/config", HTTP_GET, [] { server.send(200, "application/json", readConfigText()); });
+  server.on("/config", HTTP_GET, [] { server.send(200, "application/json", maskedConfig()); });
   server.on("/sounds", HTTP_GET, [] { server.send(200, "application/json", soundsJson()); });
   // remembered WiFi networks (names only; passwords never leave the clock)
   // motion sensor: live readings for the phone page, and the two-step mounting calibration
@@ -193,6 +241,15 @@ void webBegin() {
     webPinRequest = server.arg("k");
     webPinChanged = true;
     server.send(200, "text/plain", "ok");
+  });
+  server.on("/jump", HTTP_GET, [] {  // /jump?k=drive  show that card now; the rotation carries on after it
+    webJumpRequest = server.arg("k");
+    webJumpChanged = webJumpRequest.length() > 0;
+    server.send(200, "text/plain", "ok");
+  });
+  server.on("/drive", HTTP_GET, [] {  // drive time as JSON for the phone page; ?refresh=1 asks TomTom again now
+    if (server.arg("refresh") == "1") webDriveRefresh = true;
+    server.send(200, "application/json", webDriveJson);
   });
   server.on("/todo", HTTP_GET, [] { server.send(200, "application/json", todoJson()); });
   server.on("/todo/add", HTTP_GET, [] {

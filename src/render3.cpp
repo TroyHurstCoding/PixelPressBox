@@ -155,6 +155,7 @@ static uint16_t glyph3(char ch) {
     case '<': return G(1, 2, 4, 2, 1);
     case '>': return G(4, 2, 1, 2, 4);
     case '*': return G(0, 5, 2, 5, 0);
+    case '$': return G(3, 6, 2, 3, 6);
     default: return 0;
   }
 #undef G
@@ -398,12 +399,13 @@ void drawWorldClock(time_t now) {
     if (dd < 0) nameCol = 0xFFA060;
     String name = c.name;
     name.toUpperCase();
-    text3(fit3(name, 26), 0, y + 1, nameCol);
+    text3(fit3(name, 23), 0, y + 1, nameCol);
     if (day) {
-      fill(28, y + 2, 3, 3, 0xFFC000);
-    } else {
-      fill(28, y + 2, 3, 3, 0x7080FF);
-      px(30, y + 2, 0), px(30, y + 3, 0);  // crescent
+      fill(25, y + 2, 3, 3, 0xFFC000);
+    } else {  // crescent moon
+      px(25, y + 2, 0x7080FF), px(26, y + 2, 0x7080FF);
+      px(25, y + 3, 0x7080FF);
+      px(25, y + 4, 0x7080FF), px(26, y + 4, 0x7080FF);
     }
     char b[12];
     int h = t.tm_hour;
@@ -647,7 +649,7 @@ void drawFantasyTotals(const FptsBoard &b, int frame) {
   bool lead = b.me >= b.opp;
   uint32_t meC = b.anyStarted ? (lead ? 0x40FF60 : 0xFF6050) : 0xFFFFFF;
   uint32_t opC = b.anyStarted ? (!lead ? 0x40FF60 : 0xFF6050) : 0xFFFFFF;
-  String me = b.meLabel, op = b.oppLabel;
+  String me = foldAscii(b.meLabel), op = foldAscii(b.oppLabel);  // "Señor" -> "SENOR", not "SEñOR"
   me.toUpperCase();
   op.toUpperCase();
   txt(me.substring(0, 6), 0, 0, 0xFFC000);
@@ -690,7 +692,7 @@ static uint32_t posColor(const String &p) {
 }
 void drawFantasyPage(const FptsBoard &b, int side, int page, int frame) {
   gfxBegin();
-  String label = side ? b.oppLabel : b.meLabel;
+  String label = foldAscii(side ? b.oppLabel : b.meLabel);
   label.toUpperCase();
   text3(fit3(label, 44), 0, 0, side ? 0x80A0C0 : 0xFFC000);
   text3R(pts1(side ? b.opp : b.me), 63, 0, 0xFFFFFF);
@@ -740,6 +742,66 @@ void drawVisualizer(const uint8_t *bands, int n, bool mic, int frame) {
     int py = 31 - (int)peak[i];
     if (peak[i] > 0.5f) fill(i * bw, py, bw - 1, 1, 0xFFFFFF);
   }
+  gfxEnd();
+}
+
+// ================================================================ 16b. Noise meter
+static uint32_t noiseColor(float db) {
+  return db < 50 ? 0x30D050 : db < 70 ? 0xA8E040 : db < 85 ? 0xFFC020 : db < 100 ? 0xFF7020 : 0xFF3030;
+}
+static const char *noiseWord(float db) {
+  return db < 40 ? "QUIET" : db < 55 ? "CALM" : db < 70 ? "TALKING" : db < 85 ? "LOUD" : db < 100 ? "ROWDY" : "OUCH!";
+}
+void drawNoiseMeter(float db, bool mic, int frame) {
+  static float hist[W];  // one column per second, the newest on the right
+  static float colMax = 0, maxDb = 0, shown = 0;
+  gfxBegin();
+  if (!mic) {
+    txtC("NO MIC", 8, 0xFF6040);
+    text3C("MICROPHONES NOT FOUND", 20, 0x707070);
+    gfxEnd();
+    return;
+  }
+  db = std::max(20.0f, std::min(120.0f, db));
+  if (frame == 0) {
+    for (auto &h : hist) h = 0;
+    colMax = maxDb = 0;
+    shown = db;
+  }
+  if (frame > 15) maxDb = std::max(maxDb, db);  // skip the first half second while the average settles
+  colMax = std::max(colMax, db);
+  if (frame % 30 == 29) {
+    memmove(hist, hist + 1, (W - 1) * sizeof(float));
+    hist[W - 2] = colMax;
+    colMax = 0;
+  }
+  hist[W - 1] = db;
+  if (frame % 6 == 0) shown = db;  // the number changes 5 times a second so it stays readable
+  int v = (int)lroundf(shown);
+  uint32_t c = noiseColor(shown);
+  String num(v);
+  gfxText(num, 1, 1, c, 2);
+  int nw = (int)num.length() * 12 - 2;
+  if (v < 100) text3("DB", nw + 3, 10, scale(c, 0.7f));
+  text3R(noiseWord(shown), 63, 1, c);
+  if (maxDb > 0) {
+    String m = "MAX " + String((int)lroundf(maxDb));
+    text3R(m, 63, 9, 0x808080);
+  }
+  // graph: 30..100 dB over rows 31..16
+  const int top = 16, rows = 16;
+  for (float g : {50.0f, 70.0f, 85.0f}) {
+    int y = 31 - (int)lroundf((g - 30) / 70 * (rows - 1));
+    for (int x = 0; x < W; x += 3) px(x, y, 0x181818);
+  }
+  for (int x = 0; x < W; x++) {
+    if (hist[x] <= 0) continue;
+    float k = std::max(0.0f, std::min(1.0f, (hist[x] - 30) / 70));
+    int h = 1 + (int)lroundf(k * (rows - 1));
+    uint32_t col = noiseColor(hist[x]);
+    for (int i = 0; i < h; i++) px(x, 31 - i, scale(col, i == h - 1 ? 1.0f : 0.35f + 0.35f * i / h));
+  }
+  (void)top;
   gfxEnd();
 }
 
@@ -853,5 +915,59 @@ void drawFlights(const std::vector<Flight> &f, int sel, int radiusKm, int frame)
     text3(String((int)lroundf(p.distKm)) + "KM " + compass8(p.bearing), tx, 22, 0x80FF90);
   }
   text3R(String(f.size()), 63, 27, 0x305030);
+  gfxEnd();
+}
+
+// ================================================================ Yahoo Fantasy league screens
+static String upper(String s) {
+  s = foldAscii(s);
+  s.toUpperCase();
+  return s;
+}
+int yahooScorePages(const std::vector<YMatch> &m) { return ((int)m.size() + 1) / 2; }
+// two matchups a page: leader bright, trailing grey; my matchup marked in gold
+void drawYahooScores(const std::vector<YMatch> &m, int week, int page) {
+  gfxBegin();
+  text3(week ? "WK" + String(week) + " LEAGUE" : String("LEAGUE"), 0, 0, 0xFFC000);
+  int pages = yahooScorePages(m);
+  if (pages > 1) text3R(String(page + 1) + "/" + String(pages), 63, 0, 0x707070);
+  fill(0, 6, W, 1, 0x282828);
+  for (int k = 0; k < 2; k++) {
+    size_t i = page * 2 + k;
+    if (i >= m.size()) break;
+    const YMatch &x = m[i];
+    int y = 8 + k * 12;
+    if (k) fill(0, y - 1, W, 1, 0x1C1C1C);  // between matchups
+    if (x.mine) fill(0, y, 1, 11, 0xFFC000);
+    const YTeam *t[2] = {&x.a, &x.b};
+    for (int r = 0; r < 2; r++) {
+      const YTeam &a = *t[r], &o = *t[1 - r];
+      bool ahead = a.pts > o.pts, tied = a.pts == o.pts;
+      uint32_t c = tied ? 0xD0D0D0 : ahead ? 0x40FF60 : 0x808080;
+      text3(fit3(upper(a.name), 42), 3, y + r * 6, x.mine && r == 0 ? 0xFFE080 : 0xE0E0E0);
+      text3R(pts1(a.pts), 63, y + r * 6, c);
+    }
+  }
+  gfxEnd();
+}
+int yahooStandPages(const std::vector<YTeam> &t) { return ((int)t.size() + 3) / 4; }
+void drawYahooStandings(const std::vector<YTeam> &t, const String &myKey, int page) {
+  gfxBegin();
+  text3("STANDINGS", 0, 0, 0xFFC000);
+  int pages = yahooStandPages(t);
+  if (pages > 1) text3R(String(page + 1) + "/" + String(pages), 63, 0, 0x707070);
+  fill(0, 6, W, 1, 0x282828);
+  for (int k = 0; k < 4; k++) {
+    size_t i = page * 4 + k;
+    if (i >= t.size()) break;
+    const YTeam &r = t[i];
+    int y = 8 + k * 6;
+    bool me = r.key == myKey;
+    String rec = String(r.wins) + "-" + String(r.losses) + (r.ties ? "-" + String(r.ties) : String());
+    text3R(String(r.rank), 6, y, 0x909090);
+    int recW = text3Width(rec);
+    text3(fit3(upper(r.name), 63 - recW - 2 - 9), 9, y, me ? 0xFFE080 : 0xE0E0E0);
+    text3R(rec, 63, y, me ? 0xFFC000 : 0xA0C0FF);
+  }
   gfxEnd();
 }

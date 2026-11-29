@@ -95,6 +95,16 @@ void drawEyes(int frame, float gx, float gy, int mood) {
     eyeNextBlink = 45 + rr(90);
     rndMix();
   }
+  // ---- mood 3 = startled by a loud sound: wide eyes, tiny pupils, a snap glance to one side
+  static int prevMood = 0;
+  if (mood == 3 && prevMood != 3) {
+    eyeBlinkT = -1;
+    eyeNextBlink = frame + 40;
+    eyeGlanceT = 30;
+    eyeGX = 5.0f * 0.9f * (rr(2) ? 1 : -1);
+    eyeGY = -1.5f;
+  }
+  prevMood = mood;
   // ---- blink schedule: every 3-7 s, sometimes a quick double
   int blinkLen = mood == 2 ? 14 : 4;
   if (eyeBlinkT < 0 && frame >= eyeNextBlink) eyeBlinkT = 0;
@@ -131,7 +141,8 @@ void drawEyes(int frame, float gx, float gy, int mood) {
   }
   if (mood == 2) ty += 2.0f;
   if (mood == 1) ty += sinf(frame * 0.45f) * 0.8f;
-  float sp = mood == 2 ? 0.12f : 0.35f;
+  if (mood == 3 && eyeGlanceT > 0) tx = eyeGX, ty = eyeGY;
+  float sp = mood == 2 ? 0.12f : mood == 3 ? 0.7f : 0.35f;
   eyePX += (tx - eyePX) * sp;
   eyePY += (ty - eyePY) * sp;
 
@@ -140,6 +151,7 @@ void drawEyes(int frame, float gx, float gy, int mood) {
   float top = 0, bot = 0, tilt = 0;
   float ri = 8.5f, rp = 4.0f;
   if (mood == 1) { ri = 9.5f; rp = 5.0f; }
+  if (mood == 3) { hh = 15.0f; ri = 9.0f; rp = 2.5f; }
   if (mood == 2) { top = 0.42f; ri = 7.8f; rp = 3.6f; tilt = 2.5f; bot = 0.04f; }
   // blink closes both lids toward the middle
   float tp = top + (1 - top) * b * 0.62f, bt = bot + (1 - bot) * b * 0.45f;
@@ -161,6 +173,7 @@ void drawEyes(int frame, float gx, float gy, int mood) {
     int ph = (frame * 2) % 40;
     if (ph < 20) px(31 + (ph & 1), 16 - ph / 3 + 3, mix(0x103040, 0xFFFFA0, 1.0f - ph / 20.0f));
   }
+  if (mood == 3) text3("!", 31, 2, 0xFFD040);
   if (mood == 2) {  // drifting z's
     for (int i = 0; i < 2; i++) {
       int ph = (frame + i * 35) % 70;

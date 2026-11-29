@@ -19,9 +19,16 @@ void drawHighlight(const Highlight &h, const String &result);       // result: "
 void drawFantasyTotals(const FptsBoard &b, int frame);
 int fantasyPages(const FptsBoard &b, int side);                     // 4 players per page
 void drawFantasyPage(const FptsBoard &b, int side, int page, int frame);
+int yahooScorePages(const std::vector<YMatch> &m);                  // 2 matchups per page
+void drawYahooScores(const std::vector<YMatch> &m, int week, int page);
+int yahooStandPages(const std::vector<YTeam> &t);                   // 4 teams per page
+void drawYahooStandings(const std::vector<YTeam> &t, const String &myKey, int page);
 
 // ---- ambient
 void drawVisualizer(const uint8_t *bands, int n, bool mic, int frame);  // bands 0-255, low to high
+// noise meter: the room's level in dB (big), how loud that is, the loudest since the screen opened, and the last
+// minute as a graph. frame 0 starts a fresh history.
+void drawNoiseMeter(float db, bool mic, int frame);
 void drawLife(int frame, bool restart, bool poke);
 void drawFlights(const std::vector<Flight> &f, int sel, int radiusKm, int frame);
 

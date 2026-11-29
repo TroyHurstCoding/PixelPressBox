@@ -7,6 +7,7 @@
 #include "desk.h"
 #include "tronbyt_assets.h"  // BIG_DIGITS for the tall clock
 #include "world_map.h"
+#include "render3.h"  // text3: the 3x5 font
 
 // helpers exported by render.cpp
 MatrixPanel_I2S_DMA *gfxPanel();
@@ -105,6 +106,13 @@ struct Bubble {
   float x, y;
 };
 static Bubble bubbles[10];
+static float fishDart = 0;  // 1 right after a loud sound, fading: the fish bolt
+void aquariumStartle() {
+  if (fishDart > 0.5f) return;
+  fishDart = 1;
+  for (auto &f : fishes)
+    if (rnd32() & 1) f.vx = -f.vx;  // some turn tail
+}
 
 void drawAquarium(int frame) {
   if (!fishInit) {
@@ -153,8 +161,9 @@ void drawAquarium(int frame) {
     px(x, (int)b.y, 0x9FD8FF);
   }
   // fish
+  fishDart *= 0.95f;
   for (auto &f : fishes) {
-    f.x += f.vx;
+    f.x += f.vx * (1 + 7 * fishDart);
     if (f.x < -2 || f.x > 60 || (rnd32() % 900) == 0) f.vx = -f.vx;
     if (f.x < -2) f.x = -2;
     if (f.x > 60) f.x = 60;
@@ -225,13 +234,13 @@ void drawDoublePendulum(int frame, bool restart) {
   for (int i = 0; i < dpTrailN; i++) {  // oldest first, fading in, hue drifting
     int idx = (dpTrailHead - dpTrailN + i + 90) % 90;
     float age = (float)i / dpTrailN;
-    px(dpTrail[idx].x, dpTrail[idx].y, hsv(frame * 0.004f + age * 0.3f, 0.8f, 0.15f + 0.75f * age));
+    px(dpTrail[idx].x, dpTrail[idx].y, hsv(frame * 0.004f + age * 0.3f, 0.85f, 0.3f + 0.7f * age));
   }
-  line((int)PX, (int)PY, (int)lroundf(x1), (int)lroundf(y1), 0x9090A0);
-  line((int)lroundf(x1), (int)lroundf(y1), (int)lroundf(x2), (int)lroundf(y2), 0x9090A0);
-  disc(PX, PY, 1.2f, 0x606060, false);
-  disc(x1, y1, 1.8f, 0xFFB030, true);
-  disc(x2, y2, 1.8f, 0x30C0FF, true);
+  line((int)PX, (int)PY, (int)lroundf(x1), (int)lroundf(y1), 0xC0C0D0);
+  line((int)lroundf(x1), (int)lroundf(y1), (int)lroundf(x2), (int)lroundf(y2), 0xC0C0D0);
+  disc(PX, PY, 1.2f, 0x909090, false);
+  disc(x1, y1, 2.0f, 0xFFB030, true);
+  disc(x2, y2, 2.0f, 0x30C0FF, true);
   gfxEnd();
 }
 
@@ -751,10 +760,13 @@ void drawPlanets(time_t now, float lat, float lon, int page) {
     std::sort(up.begin(), up.end(), [](const PlanetPos &a, const PlanetPos &b) { return a.alt > b.alt; });
     for (size_t i = 0; i < up.size() && i < 3; i++) {
       int y = 9 + (int)i * 8;
-      String n = String(up[i].name).substring(0, 4);
-      txt(n, 0, y, up[i].color);
+      String n = String(up[i].name);
+      n.toUpperCase();
       String where = String(compass8(up[i].az)) + " " + String((int)lround(up[i].alt));
-      txt(where, 64 - (int)where.length() * 6, y, 0xC0C0C0);
+      int ww = text3Width(where);
+      while (n.length() && (int)n.length() * 6 > 64 - ww - 3) n.remove(n.length() - 1);
+      txt(n, 0, y, up[i].color);
+      text3(where, 64 - ww, y + 1, 0xC0C0C0);
     }
   }
   gfxEnd();

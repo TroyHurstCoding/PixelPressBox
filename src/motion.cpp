@@ -1,5 +1,6 @@
 #include "motion.h"
 #include "model.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -72,11 +73,18 @@ int classifyOrient(float gx, float gy, float gz, int prev, bool &flat) {
 static const uint8_t ADDR = 0x53;
 static Motion M;
 static int pendingTap = 0;
-static int tapCandidate = 0;
-static uint32_t tapSince = 0;
-static uint32_t doubleTapAt = 0;
-static bool doubleTapGuard = false;
-static uint32_t motionSince = 0;
+static uint32_t shakeAt = 0;
+static int candTap = 0;             // a tap the chip reported, held briefly to see whether the clock keeps moving
+static uint32_t candAt = 0, quietUntil = 0;
+static float candBefore[3];
+static uint32_t doubleChipAt = 0;   // when the chip reported the last double (for telling a triple from ringing)
+static bool doubleOk = false, tripleArmed = false, gameMode = false, pendingLean = false;
+static int menuDepth = 0;          // menus open: tilting is how you move in them, so it doesn't void a tap
+static int leanState = 0;           // 0 upright, 1 tipped back, 2 held tipped back long enough
+static uint32_t leanSince = 0;
+static float hist[16][3];           // smoothed "down" every 50 ms, for telling a tap from the clock being moved
+static int histN = 0;
+static uint32_t histAt = 0;
 static bool pendingShake = false;
 static uint32_t spikeAt[6];
 static int spikeN = 0;
@@ -112,6 +120,7 @@ static bool readRaw(int16_t &x, int16_t &y, int16_t &z) {
   return true;
 }
 
+
 bool motionBegin() {
   uint8_t id = 0;
   if (!rd(0x00, &id, 1) || id != 0xE5) {  // DEVID
@@ -120,10 +129,12 @@ bool motionBegin() {
   }
   wr(0x2D, 0x00);   // POWER_CTL: standby while configuring
   wr(0x31, 0x0B);   // DATA_FORMAT: full resolution, +/-16 g (256 counts per g)
-  wr(0x2C, 0x0A);   // BW_RATE: 100 Hz
+  // BW_RATE: 800 Hz. Tap detection runs on the chip at this rate; at 100 Hz (the first setting) a knock was only one
+  // or two readings long and its peak was mostly filtered away, so taps came and went.
+  wr(0x2C, 0x0D);
   // THRESH_TAP, 62.5 mg per step: firm 3.5 g (the original, needed a hard knock), light 1.9 g (default), very light 1.25 g
   wr(0x1D, CFG.tapForce == "firm" ? 0x38 : CFG.tapForce == "verylight" ? 0x14 : 0x1E);
-  wr(0x21, 0x10);   // DUR: tap shorter than 10 ms
+  wr(0x21, 0x20);   // DUR: tap shorter than 20 ms (a knock through the case rings for a few ms)
   wr(0x22, 0x20);   // LATENT: 40 ms before a second tap can count
   wr(0x23, 0xC0);   // WINDOW: second tap within 240 ms
   wr(0x2A, 0x07);   // TAP_AXES: x, y, z
@@ -169,6 +180,41 @@ bool motionBegin() {
   return true;
 }
 
+// Tip-back gesture: from standing upright, tip the top of the clock back (screen toward the ceiling, about 30-60
+// degrees), hold it there half a second, and stand it back up within 3 s. Carrying it or laying it down doesn't
+// end upright that quickly, and lying flat is past the range.
+static void leanStep(bool shaking) {
+  const float back = -M.gz;  // "down" pointing into the screen = the top tipped away from you
+  if (gameMode) return;  // games tilt on purpose (BLOCKFALL leans back to drop)
+  const bool upright = M.gz > -0.25f && M.gz < 0.5f && !M.flat;  // this clock rests leaning ~9 degrees (gz +0.16)
+  const bool tipped = back > 0.5f && back < 0.87f;
+  if (shaking || candidate != M.orient) leanState = 0;
+  switch (leanState) {
+    case 0:
+      if (tipped) leanState = 1, leanSince = lastRead;
+      break;
+    case 1:
+      if (!tipped) leanState = 0;
+      else if (lastRead - leanSince > 500) leanState = 2;
+      break;
+    case 2:
+      if (upright) {
+        pendingLean = true;
+        Serial.println("[motion] tipped back and up");
+        leanState = 0;
+      } else if (lastRead - leanSince > 3000 || back >= 0.87f || back < -0.3f) {
+        leanState = 0;
+      }
+      break;
+  }
+}
+
+static float angleBetween(const float a[3], const float b[3]) {
+  float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  float n = sqrtf((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) * (b[0] * b[0] + b[1] * b[1] + b[2] * b[2]));
+  return n < 1e-3f ? 0 : acosf(std::max(-1.0f, std::min(1.0f, d / n))) * 57.29578f;
+}
+
 void motionPoll() {
   if (!M.present || millis() - lastRead < 20) return;
   lastRead = millis();
@@ -176,9 +222,6 @@ void motionPoll() {
   if (!readRaw(x, y, z)) return;
   float gx, gy, gz;
   applyAxisMap(amap, x, y, z, gx, gy, gz);
-  rawS[0] += 0.25f * (x - rawS[0]);
-  rawS[1] += 0.25f * (y - rawS[1]);
-  rawS[2] += 0.25f * (z - rawS[2]);
   float mag = sqrtf(gx * gx + gy * gy + gz * gz);
   if (fabsf(mag - 1.0f) > 0.9f) {  // shake: 4 hard jolts within 0.8 s (a single tap is too short to count)
     if (!spikeN || millis() - spikeAt[(spikeN - 1) % 6] > 60) spikeAt[spikeN++ % 6] = millis();
@@ -186,21 +229,30 @@ void motionPoll() {
       uint32_t first = spikeAt[(spikeN - 4) % 6];
       if (millis() - first < 800 && millis() - first > 180) {
         pendingShake = true;
+        shakeAt = lastRead;
         spikeN = 0;
       }
     }
   }
-  const float dx = gx - M.gx, dy = gy - M.gy, dz = gz - M.gz;
-  // Use near-gravity samples to detect a turn without classifying the tap impulse itself as a turn.
-  if (fabsf(mag - 1.0f) < 0.2f && dx * dx + dy * dy + dz * dz > 0.0625f)
-    motionSince = lastRead;
-  const float a = 0.25f;  // smooth out jitter
-  M.gx += a * (gx - M.gx);
-  M.gy += a * (gy - M.gy);
-  M.gz += a * (gz - M.gz);
+  // "Down" is smoothed from calm readings only (within 0.25 g of 1 g). A tap's jolt used to leak into it, look like
+  // the clock turning, and get the tap itself thrown away.
+  if (fabsf(mag - 1.0f) < 0.25f) {
+    const float a = 0.25f;
+    rawS[0] += a * (x - rawS[0]);
+    rawS[1] += a * (y - rawS[1]);
+    rawS[2] += a * (z - rawS[2]);
+    M.gx += a * (gx - M.gx);
+    M.gy += a * (gy - M.gy);
+    M.gz += a * (gz - M.gz);
+  }
+  const float now[3] = {M.gx, M.gy, M.gz};
+  if (!histN || lastRead - histAt >= 50) {
+    histAt = lastRead;
+    memcpy(hist[histN % 16], now, sizeof(now));
+    histN++;
+  }
   bool flat;
   int o = classifyOrient(M.gx, M.gy, M.gz, M.orient, flat);
-  if (flat != M.flat || o != M.orient || pendingShake) motionSince = lastRead;
   M.flat = flat;
   if (o != candidate) {
     candidate = o;
@@ -214,31 +266,82 @@ void motionPoll() {
     Serial.printf("[motion] raw %+.2f %+.2f %+.2f  screen %+.2f %+.2f %+.2f  orient %d%s\n", rawS[0] / 256, rawS[1] / 256,
                   rawS[2] / 256, M.gx, M.gy, M.gz, M.orient, M.flat ? " flat" : "");
   }
+  const bool shaking = shakeAt && lastRead - shakeAt < 1000;
+  leanStep(shaking);
   uint8_t src = 0;
-  const bool haveInterrupt = rd(0x30, &src, 1);  // INT_SOURCE (reading clears it)
-  if (doubleTapGuard && lastRead - doubleTapAt < 400) return;
-  doubleTapGuard = false;
-  if (lastRead - motionSince < 300) {
-    tapCandidate = 0;
+  const bool haveSrc = rd(0x30, &src, 1);  // INT_SOURCE (reading clears it)
+  if (gameMode) {  // games: every knock is a tap, at once (the chip only looks for singles, so there's no wait)
+    if (haveSrc && (src & 0x40)) pendingTap = 1;
     return;
   }
-  if (haveInterrupt && (src & 0x20)) {
-    tapCandidate = 2;
-    tapSince = lastRead;
-  } else if (haveInterrupt && (src & 0x40) && !tapCandidate) {
-    tapCandidate = 1;
-    tapSince = lastRead;
-  }
-  // Allow the hardware double-tap window plus one poll before releasing a single.
-  if (tapCandidate && lastRead - tapSince >= (tapCandidate == 1 ? 300u : 100u)) {
-    pendingTap = tapCandidate;
-    if (tapCandidate == 2) {
-      doubleTapAt = lastRead;
-      doubleTapGuard = true;
+  // A held tap is released once the clock has stayed put for a moment after it. Picking the clock up starts with a
+  // bump that the chip calls a tap before the clock has tilted at all; by the end of the hold it has.
+  if (candTap && lastRead - candAt >= (candTap == 2 ? 250u : 150u)) {
+    const float turned = angleBetween(candBefore, now);
+    const char *kind = candTap == 2 ? "double" : "single";
+    if (turned > (menuDepth ? 50 : 7) || shaking || candidate != M.orient) {
+      Serial.printf("[motion] %s tap ignored: clock moved %.0f deg%s\n", kind, turned,
+                    shaking ? " (shaking)" : candidate != M.orient ? " (turning)" : "");
+      if (candTap == 2) doubleOk = false;
+    } else if (candTap == 1 && tripleArmed) {
+      pendingTap = 3;
+      Serial.printf("[motion] triple tap (moved %.1f deg)\n", turned);
+    } else {
+      pendingTap = candTap;
+      Serial.printf("[motion] %s tap (moved %.1f deg)\n", kind, turned);
     }
-    Serial.printf("[motion] %s tap\n", tapCandidate == 2 ? "double" : "single");
-    tapCandidate = 0;
+    candTap = 0;
+    tripleArmed = false;
   }
+  if (!haveSrc || !(src & 0x60)) return;  // no tap
+  const int tap = (src & 0x20) ? 2 : 1;
+  const char *kind = tap == 2 ? "double" : "single";
+  // The chip reports a single tap once the double-tap window has run out (about 0.3 s after the knock), and a double
+  // at the second knock. A knock that rings on makes the chip add a stray single about 0.3 s after a double; a real
+  // third knock comes later than that, so a single 0.38-1 s after an accepted double makes a triple tap.
+  if (tap == 1 && doubleChipAt && lastRead - doubleChipAt < 1000) {
+    if (lastRead - doubleChipAt < 380 || candTap == 2 || !doubleOk) {
+      Serial.println("[motion] single tap ignored: just after a double");
+      return;
+    }
+    doubleChipAt = 0;
+    tripleArmed = true;  // still has to pass the movement check below
+  } else {
+    tripleArmed = false;
+  }
+  // Handling the clock makes the chip fire tap after tap; a person tapping never does. Another double while one is
+  // held means it's being handled: drop both and stay deaf for a second.
+  if (candTap || lastRead < quietUntil) {
+    if (candTap) Serial.printf("[motion] %s tap ignored: burst of knocks (being handled)\n", candTap == 2 ? "double" : "single");
+    candTap = 0;
+    tripleArmed = false;
+    quietUntil = lastRead + 1000;
+    return;
+  }
+  if (tap == 2) doubleChipAt = lastRead, doubleOk = true;
+  // Compare "down" with 0.75 s ago (before the knock): picked up, turned or set down moves it well past 7 degrees;
+  // a tap, even a firm one, moves it a degree or two.
+  const int back = std::min(histN - 1, 15);
+  memcpy(candBefore, hist[(histN - 1 - back) % 16], sizeof(candBefore));
+  candTap = tap;
+  candAt = lastRead;
+}
+
+void motionSetGameMode(bool on) {
+  if (!M.present || on == gameMode) return;
+  gameMode = on;
+  wr(0x2E, on ? 0x40 : 0x60);  // INT_ENABLE: single tap only in games, single + double otherwise
+  uint8_t src;
+  rd(0x30, &src, 1);  // drop anything already latched
+  candTap = 0, pendingTap = 0, tripleArmed = false, doubleChipAt = 0, leanState = 0, pendingLean = false;
+}
+
+void motionMenuMode(bool on) { menuDepth = std::max(0, menuDepth + (on ? 1 : -1)); }
+
+bool motionTakeLean() {
+  bool l = pendingLean;
+  pendingLean = false;
+  return l;
 }
 
 const Motion &motion() { return M; }
@@ -300,6 +403,9 @@ bool motionBegin() { return false; }
 void motionPoll() {}
 const Motion &motion() { return M; }
 int motionTakeTap() { return 0; }
+void motionSetGameMode(bool) {}
+void motionMenuMode(bool) {}
+bool motionTakeLean() { return false; }
 #endif
 
 bool motionPortrait() {

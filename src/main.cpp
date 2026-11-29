@@ -52,8 +52,7 @@ static std::map<String, uint32_t> nextFetch;  // millis()
 static ScoreWatch watch;
 static Rotator rot;
 static std::vector<Card> fantasyCards;
-static Card yahooCard;
-static bool haveYahoo = false;
+static YahooData yahoo;  // Yahoo Fantasy league (netTask writes under the lock)
 static uint32_t nextFantasy = 0, nextYahoo = 0;
 static bool favOnly = false;
 static bool soundReady = false;
@@ -135,7 +134,9 @@ static bool flatSleeping = false;
 static uint32_t flatSince = 0;
 static char orientKey = 'L';  // L landscape, F upside down, P portrait
 
+static bool forceRebuild = false;  // something changed (turned, phone page, pin): rebuild the playlist next pass
 static void savePin() {
+  forceRebuild = true;  // so the phone's card list shows the new pin
   Preferences p;
   p.begin("screen", false);
   p.putString("pin", pinKey);
@@ -234,7 +235,15 @@ static bool newsBannerOk() {
   return !quiet;
 }
 
+static int pumpInner(uint32_t ms);
+static int pumpFrame(uint32_t frameMs);
+static uint32_t lastPumpEnd = 0;
 static int pump(uint32_t ms) {
+  int r = pumpInner(ms);
+  lastPumpEnd = millis();
+  return r;
+}
+static int pumpInner(uint32_t ms) {
   uint32_t t0 = millis();
   while (millis() - t0 < ms) {
     xSemaphoreGiveRecursive(dataMtx);  // let netTask hand over fresh data
@@ -290,8 +299,11 @@ static int pump(uint32_t ms) {
           else return 1;  // tap: next card
         } else if (tap == 2) {
           return cardWantsTaps ? 1 : 6;  // double tap: next (on interactive screens) / the tap menu
+        } else if (tap == 3) {
+          return 8;  // triple tap: the clock
         }
       }
+      if (motionTakeLean()) return 9;  // tipped back and stood up: Jump to
     }
     if (CFG.clapControl && soundReady && micTakeDoubleClap()) return 1;  // two claps: next screen
     if (webWantsRestart) {
@@ -345,6 +357,10 @@ static int pump(uint32_t ms) {
     if (webDeskChanged) {
       webDeskChanged = false;
       return 4;
+    }
+    if (webJumpChanged) {  // phone page: show this card now, without pinning it
+      webJumpChanged = false;
+      return 10;
     }
     if (webPinChanged) {
       webPinChanged = false;
@@ -646,7 +662,8 @@ static bool refreshData() {
   }
 
   // ---- batch 4 feeds
-  if (CFG.cardFpts && !CFG.fptsPlayers.empty() && (int32_t)(millis() - nextFpts) >= 0) {
+  // players picked on the phone page, scored from ESPN box scores; with Yahoo signed in, Yahoo's points are used instead
+  if (CFG.cardFpts && !yahooConfigured() && !CFG.fptsPlayers.empty() && (int32_t)(millis() - nextFpts) >= 0) {
     std::vector<Game> nfl;
     bool ok;
     if (CFG.fptsWeek == 0 && CFG.has(CFG.leagues, "nfl")) {
@@ -797,6 +814,14 @@ static bool refreshData() {
           w.playerNames.push_back(p.name);
         }
       }
+    if (CFG.newsFantasy && yahooConfigured()) {  // my Yahoo starters
+      Lock lock;
+      for (auto &l : yahoo.board.lines) {
+        if (l.side) continue;
+        if (l.pos == "DST") w.teams.push_back({"nfl", l.team});
+        else w.playerNames.push_back(l.name);
+      }
+    }
     w.keywords = CFG.newsKeywords;
     std::vector<NewsItem> found;
     bool ok = true;
@@ -828,30 +853,100 @@ static bool refreshData() {
     nextNews = millis() + (ok ? 180 : 600) * 1000UL;
     changed |= !fresh.empty();
   }
-  if (CFG.cardDrive && CFG.tomtomKey.length() && (CFG.lat != 0 || CFG.lon != 0) &&
-      (int32_t)(millis() - nextDrive) >= 0) {
-    bool ok = false;
-    if (CFG.driveLat == 0 && CFG.driveLon == 0 && CFG.driveAddress.length()) {
+  if (webDriveRefresh) {  // phone page "Check now" (at most once a minute: the free tier is 2,500 a day)
+    webDriveRefresh = false;
+    static uint32_t lastAsk = 0;
+    if (!lastAsk || millis() - lastAsk > 60000) {
+      lastAsk = millis();
+      nextDrive = millis();
+    }
+  }
+  if (CFG.cardDrive && (int32_t)(millis() - nextDrive) >= 0) {
+    bool ok = false, setupNeeded = false;
+    String why;  // shown on the phone page when there's no drive time
+    auto tomtomWhy = [](int code, const char *what) -> String {
+      if (code == 401 || code == 403) return String("TomTom turned down the key. Check it under Settings, Drive time.");
+      if (code == 429) return String("TomTom's daily limit is used up. It tries again later.");
+      if (code <= 0) return String("Couldn't reach TomTom. It tries again in a few minutes.");
+      return String("TomTom ") + what + " failed (" + code + ").";
+    };
+    if (!CFG.tomtomKey.length()) {
+      why = "Add a free TomTom key under Settings, Drive time.";
+      setupNeeded = true;
+    } else if (!CFG.driveAddress.length() && CFG.driveLat == 0 && CFG.driveLon == 0) {
+      why = "Add a destination under Settings, Drive time.";
+      setupNeeded = true;
+    }
+    if (!setupNeeded && CFG.driveFromAddress.length() && CFG.driveFromLat == 0 && CFG.driveFromLon == 0) {
       float la, lo;
-      if (geocodeTomTom(CFG.tomtomKey, CFG.driveAddress, la, lo)) {
+      int code = 0;
+      if (geocodeTomTom(CFG.tomtomKey, CFG.driveFromAddress, la, lo, CFG.lat, CFG.lon, &code)) {
+        Lock lock;
+        CFG.driveFromLat = la;
+        CFG.driveFromLon = lo;
+      } else {
+        why = code == 200 ? String("Couldn't find the starting point \"") + CFG.driveFromAddress + "\". Add the city or ZIP."
+                          : tomtomWhy(code, "address search");
+      }
+    }
+    float fromLat = CFG.driveFromAddress.length() ? CFG.driveFromLat : CFG.lat;
+    float fromLon = CFG.driveFromAddress.length() ? CFG.driveFromLon : CFG.lon;
+    if (!setupNeeded && !why.length() && fromLat == 0 && fromLon == 0) {
+      why = "Set a starting point under Settings, Drive time (or the clock's location under Weather).";
+      setupNeeded = true;
+    }
+    if (!setupNeeded && !why.length() && CFG.driveLat == 0 && CFG.driveLon == 0) {
+      float la, lo;
+      int code = 0;
+      // prefer a match near the starting point: a street address alone exists in more than one town
+      if (geocodeTomTom(CFG.tomtomKey, CFG.driveAddress, la, lo, fromLat, fromLon, &code)) {
         Lock lock;
         CFG.driveLat = la;
         CFG.driveLon = lo;
+      } else {
+        why = code == 200 ? String("Couldn't find \"") + CFG.driveAddress + "\". Add the city or ZIP."
+                          : tomtomWhy(code, "address search");
       }
     }
-    if (CFG.driveLat != 0 || CFG.driveLon != 0) {
-      DriveTime d;
-      ok = fetchDriveTime(CFG.tomtomKey, CFG.lat, CFG.lon, CFG.driveLat, CFG.driveLon, d);
+    DriveTime d;
+    if (!why.length()) {
+      int code = 0;
+      ok = fetchDriveTime(CFG.tomtomKey, fromLat, fromLon, CFG.driveLat, CFG.driveLon, d, &code);
+      if (!ok) why = code == 400 ? String("TomTom found no driving route between those places.")
+                                 : code == 200 ? String("TomTom sent no route.") : tomtomWhy(code, "routing");
+    }
+    {
+      Lock lock;
       if (ok) {
         d.label = CFG.driveLabel;
         d.at = now;
-        Lock lock;
         drive = d;
+      } else if (now - drive.at >= 3600) {
+        drive.ok = false;  // too old to show
       }
+      JsonDocument j;
+      j["ok"] = drive.ok;
+      j["status"] = why;
+      j["label"] = CFG.driveLabel;
+      j["to"] = CFG.driveAddress;
+      j["from"] = CFG.driveFromAddress.length() ? CFG.driveFromAddress : String("");
+      if (drive.ok) {
+        j["minutes"] = drive.minutes;
+        j["typical"] = drive.typical;
+        j["delay"] = drive.delay;
+        j["miles"] = roundf(drive.km * 0.621371f * 10) / 10;
+        j["at"] = (long long)drive.at;
+      }
+      j["priority_from"] = CFG.driveFrom;
+      j["priority_to"] = CFG.driveTo;
+      String out;
+      serializeJson(j, out);
+      webDriveJson = out;
     }
     bool window = lt5.tm_wday >= 1 && lt5.tm_wday <= 5 && lt5.tm_hour >= CFG.driveFrom - 1 && lt5.tm_hour < CFG.driveTo;
-    nextDrive = millis() + (window ? 300 : 1800) * 1000UL;  // free tier: 2,500 calls a day
-    changed |= ok;
+    // settings changes restart the clock, so a missing key or address won't fix itself: check rarely
+    nextDrive = millis() + (setupNeeded ? 3600 : window ? 300 : 1800) * 1000UL;  // free tier: 2,500 calls a day
+    changed = true;  // the card comes or goes
   }
   if (CFG.cardLotto && (int32_t)(millis() - nextLotto) >= 0) {
     LottoDraw d;
@@ -919,13 +1014,32 @@ static bool refreshData() {
     changed |= was != n.playing;
   }
 
+  // Yahoo Fantasy: matchup every poll; both lineups and the league scoreboard with it; standings every 30 min
   if (yahooConfigured() && (int32_t)(millis() - nextYahoo) >= 0) {
-    Card c;
-    bool ok = yahooMatchup(now, c);
-    Lock lock;
-    haveYahoo = ok;
-    if (ok) yahooCard = c;
-    nextYahoo = millis() + CFG.pollYahoo * 1000UL;
+    static uint32_t nextStand = 0;
+    unsigned what = 0;
+    if (CFG.cardYahooScores) what |= YAHOO_SCORES;
+    if (CFG.cardFpts) what |= YAHOO_ROSTERS;
+    if (CFG.cardYahooStandings && (int32_t)(millis() - nextStand) >= 0) what |= YAHOO_STANDINGS;
+    std::vector<Game> nfl;
+    if (what & YAHOO_ROSTERS) {
+      if (CFG.has(CFG.leagues, "nfl")) nfl = games["nfl"];  // only this task writes games
+      else fetchScoreboard("nfl", nfl);
+    }
+    YahooData y;
+    {
+      Lock lock;
+      y = yahoo;
+    }
+    bool ok = yahooFetch(now, nfl, what, y);
+    if (ok && (what & YAHOO_STANDINGS)) nextStand = millis() + 1800 * 1000UL;
+    {
+      Lock lock;
+      if (ok) yahoo = y;
+      if (yahoo.board.ok && CFG.cardFpts) fpts = yahoo.board;
+    }
+    int wait = !ok ? 300 : y.board.anyLive ? CFG.pollYahoo : y.status == "midevent" ? 600 : 1800;
+    nextYahoo = millis() + wait * 1000UL;
     changed = true;
   }
   return changed;
@@ -939,6 +1053,12 @@ static std::vector<String> allTodos() {
   return t;
 }
 
+// WiFi down this long: live scores, last play, win odds and now-playing would be frozen, so they're left out
+static bool offlineLong = false;
+static bool staleWhenOffline(const Card &c) {
+  return c.kind == CARD_GAME || c.kind == CARD_WINPROB || c.kind == CARD_LASTPLAY || c.kind == CARD_MUSIC;
+}
+
 static void rebuild() {
   time_t now = nowUtc();
   std::vector<Game> all;
@@ -947,7 +1067,24 @@ static void rebuild() {
   std::vector<Card> extra;
   if (CFG.sports != "off") {
     extra = fantasyCards;
-    if (haveYahoo) extra.push_back(yahooCard);
+    if (yahoo.ok && CFG.cardYahooMatchup) extra.push_back(yahooMatchupCard(yahoo));
+    int yPri = yahoo.live() ? PRI_FANTASY + 5 : PRI_AMBIENT + 3;
+    if (yahoo.ok && CFG.cardYahooScores && yahoo.scoreboard.size() > 1) {
+      Card c;
+      c.kind = CARD_YSCORES;
+      c.key = "yscores";
+      c.pri = yPri;
+      c.dwell = 3 * yahooScorePages(yahoo.scoreboard);
+      extra.push_back(c);
+    }
+    if (yahoo.ok && CFG.cardYahooStandings && !yahoo.standings.empty()) {
+      Card c;
+      c.kind = CARD_YSTAND;
+      c.key = "ystand";
+      c.pri = PRI_AMBIENT + 3;
+      c.dwell = 3 * yahooStandPages(yahoo.standings);
+      extra.push_back(c);
+    }
   }
   std::vector<Card> desk = buildDeskCards(meetings, allTodos(), currentMusic(), now, wx);
   extra.insert(extra.end(), desk.begin(), desk.end());
@@ -1000,6 +1137,7 @@ static void rebuild() {
   if (CFG.cardSand) ambient(CARD_SAND, "sand", 15, PRI_AMBIENT);
   if (CFG.cardLife) ambient(CARD_LIFE, "life", 15, PRI_AMBIENT);
   if (CFG.cardVisualizer && soundReady && micPresent()) ambient(CARD_VISUALIZER, "visualizer", 15, PRI_AMBIENT);
+  if (CFG.cardNoise && soundReady && micPresent()) ambient(CARD_NOISE, "noise", 15, PRI_AMBIENT);
   if (CFG.cardFlights && !flights.empty()) ambient(CARD_FLIGHTS, "planes", 10, PRI_AMBIENT + 1);
   if (CFG.cardFpts && fpts.ok) {
     Card c;
@@ -1183,6 +1321,12 @@ static void rebuild() {
       if (c.kind != CARD_GAME || c.pri >= PRI_FAV_FINAL) f.push_back(c);
     cards = f;
   }
+  if (offlineLong) {
+    std::vector<Card> f;
+    for (auto &c : cards)
+      if (!staleWhenOffline(c)) f.push_back(c);
+    cards = f;
+  }
   rot.update(withClock(makePlaylist(cards), CFG.clockEvery));
 }
 
@@ -1197,13 +1341,23 @@ static String nextFavText(time_t now) {
 }
 
 // ------------------------------------------------------------------ celebrations
+// Sounds the clock plays on its own (score horns, news chime, flap clicks, meeting chime, power-up) stay quiet
+// during quiet hours and while the calendar or Teams says you're in a meeting or a call. Sounds you cause
+// yourself (games, the sand timer, the phone page's test button) always play.
+static bool busyNow();
+static bool autoSoundOk() {
+  if (!soundReady) return false;
+  if (CFG.quietAtNight && isNight(nowUtc())) return false;
+  return !busyNow();
+}
+
 static void celebrate(const ScoreEvent &ev) {
   const Team &t = ev.home ? ev.game.home : ev.game.away;
   HoldBanners hold;
   petCheerPending = true;             // the pet cheers and the robot eyes light up for a minute
   excitedUntil = millis() + 60000;
   uint32_t c1 = teamColor(t), c2 = teamAlt(t);
-  if (soundReady && !(CFG.quietAtNight && isNight(nowUtc()))) soundPlay(ev.sound, t.abbr);
+  if (autoSoundOk()) soundPlay(ev.sound, t.abbr);
   uint32_t t0 = millis();
   bool flip = false;
   while (millis() - t0 < 4000 || (soundBusy() && millis() - t0 < 12000)) {
@@ -1253,7 +1407,7 @@ static int scrollFor(const String &txt, int dwellMs, int x0, Draw draw) {
       x = 64;
       passed = true;
     }
-    int r = pump(fits ? 250 : 35);
+    int r = fits ? pump(250) : pumpFrame(35);
     if (r) return r;
     if (millis() - t0 > 30000) break;  // safety
   }
@@ -1272,15 +1426,36 @@ static void logicalGravity(int rot, float &x, float &y) {
 }
 
 // batch 3 screens; -1 = not one of them
+// Animated screens keep their frame count when the same screen follows itself (pinned, or the only one in the
+// rotation), instead of restarting: the pendulum used to reset and the fish jump every 15 seconds.
+static String animKey;
+static int animFrame = 0;
+static uint32_t animAt = 0;
+static int animResume(const Card *c) { return c->key == animKey && millis() - animAt < 2000 ? animFrame : 0; }
+static void animSave(const Card *c, int f) { animKey = c->key, animFrame = f, animAt = millis(); }
+
+// listens for loud sounds while a screen that reacts to them is up (pet, robot eyes, aquarium)
+struct MicListen {
+  bool on;
+  explicit MicListen(bool want) : on(want && soundReady && micPresent()) { if (on) micListen(true); }
+  ~MicListen() { if (on) micListen(false); }
+  bool loud() { return on && micTakeLoud(); }
+};
+
 static int showCard3(const Card *c) {
   const bool accel = motion().present;
   auto animate = [&](int frameMs, std::function<void(int)> draw) {
     uint32_t t0 = millis();
-    for (int f = 0; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
+    int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
+    for (; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
       draw(f);
-      int r = pump(frameMs);
-      if (r) return r;
+      int r = pumpFrame(frameMs);
+      if (r) {
+        animSave(c, f + 1);
+        return r;
+      }
     }
+    animSave(c, f);
     return 0;
   };
   auto textPages = [&](const String &title, uint32_t tc, const String &right, uint32_t rc, const String &body) {
@@ -1291,13 +1466,19 @@ static int showCard3(const Card *c) {
     if (r) return r;
     for (int off = 1; off <= maxOff; off++) {
       drawTextCard(title, tc, right, rc, lines, off);
-      r = pump(80);
+      r = pumpFrame(80);
       if (r) return r;
     }
     return maxOff ? pump(2500) : 0;
   };
   switch (c->kind) {
-    case CARD_AQUARIUM: return animate(40, [&](int f) { drawAquarium(f); });
+    case CARD_AQUARIUM: {
+      MicListen mic(CFG.micReact);
+      return animate(40, [&](int f) {
+        if (mic.loud()) aquariumStartle();
+        drawAquarium(f);
+      });
+    }
     case CARD_PENDULUM: return animate(33, [&](int f) { drawDoublePendulum(f, f == 0); });
     case CARD_CRADLE:
       return animate(33, [&](int f) {
@@ -1418,11 +1599,16 @@ static NextGame nextGameFor(const String &key) {
 static int showCard4(const Card *c) {
   auto animate = [&](int frameMs, std::function<void(int)> draw) {
     uint32_t t0 = millis();
-    for (int f = 0; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
+    int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
+    for (; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
       draw(f);
-      int r = pump(frameMs);
-      if (r) return r;
+      int r = pumpFrame(frameMs);
+      if (r) {
+        animSave(c, f + 1);
+        return r;
+      }
     }
+    animSave(c, f);
     return 0;
   };
   switch (c->kind) {
@@ -1451,6 +1637,10 @@ static int showCard4(const Card *c) {
       });
       micUse(false, CFG.clapControl);
       return r;
+    }
+    case CARD_NOISE: {
+      MicListen mic(true);
+      return animate(33, [&](int f) { drawNoiseMeter(micLevelDb(), mic.on, f); });
     }
     case CARD_FLIGHTS: {
       std::vector<Flight> f0 = flights;
@@ -1499,20 +1689,50 @@ static int showCard4(const Card *c) {
       }
       return 0;
     }
+    case CARD_YSCORES: {
+      std::vector<YMatch> m;
+      int wk;
+      {
+        Lock lock;
+        m = yahoo.scoreboard;
+        wk = yahoo.week;
+      }
+      for (int p = 0; p < yahooScorePages(m); p++) {
+        drawYahooScores(m, wk, p);
+        if (int r = pump(3000)) return r;
+      }
+      return 0;
+    }
+    case CARD_YSTAND: {
+      std::vector<YTeam> t;
+      {
+        Lock lock;
+        t = yahoo.standings;
+      }
+      for (int p = 0; p < yahooStandPages(t); p++) {
+        drawYahooStandings(t, CFG.yTeamKey, p);
+        if (int r = pump(3000)) return r;
+      }
+      return 0;
+    }
     case CARD_FPTS: {
-      FptsBoard b = fpts;
+      FptsBoard b;
+      {
+        Lock lock;
+        b = fpts;
+      }
       int r = 0;
       uint32_t t0 = millis();
       for (int f = 0; millis() - t0 < 4500; f++) {  // the matchup, then each side's players
         drawFantasyTotals(b, f);
-        if ((r = pump(100))) return r;
+        if ((r = pumpFrame(100))) return r;
       }
       for (int side = 0; side < 2; side++)
         for (int p = 0; p < fantasyPages(b, side); p++) {
           t0 = millis();
           for (int f = 0; millis() - t0 < 3500; f++) {
             drawFantasyPage(b, side, p, f);
-            r = pump(100);
+            r = pumpFrame(100);
             if (r) return r;
           }
         }
@@ -1583,14 +1803,14 @@ static void showNewsBanner() {
   for (auto &x : newsItems)
     if (x.id == n.id) x.read = true;
   HoldBanners hold;
-  if (CFG.newsSound && soundReady && !(CFG.quietAtNight && isNight(nowUtc()))) soundPlay("chime");
+  if (CFG.newsSound && autoSoundOk()) soundPlay("chime");
   int w = textWidth(n.headline);
   int x = 64;
   uint32_t t0 = millis();
   for (int f = 0; millis() - t0 < 20000; f++) {
     drawNewsBanner(n, f, f < 8 ? 64 : x);
     if (f >= 8 && --x < -w && millis() - t0 > 4000) break;
-    int r = pump(30);
+    int r = pumpFrame(30);
     if (r && r != 7) return;  // turned / button / phone: drop the banner
   }
 }
@@ -1603,7 +1823,7 @@ static void runSandSetup() {
   uint32_t lastTap = millis();
   for (int f = 0; millis() - lastTap < (setSec ? 3000u : 10000u); f++) {
     drawSandTimer(0, 0, setSec, f);
-    int r = pump(33);
+    int r = pumpFrame(33);
     if (r == 1) {  // single tap / wheel
       setSec = std::min(setSec + 15, 99 * 60);
       lastTap = millis();
@@ -1628,7 +1848,7 @@ static void runSand() {
     long remain = (long)(sandEnd - nowUtc());
     if (remain <= 0) break;
     drawSandTimer((int)sandTotal, (int)remain, 0, frame++);
-    int r = pump(33);
+    int r = pumpFrame(33);
     if (r == 1) {
       sandTotal += 15;
       sandEnd += 15;
@@ -1646,7 +1866,7 @@ static void runSand() {
     uint32_t t1 = millis();
     for (int f = 0; millis() - t1 < 6000; f++) {
       drawSandTimer((int)sandTotal, 0, 0, f);
-      if (pump(33)) break;
+      if (pumpFrame(33)) break;
     }
     sandTotal = 0;
   }
@@ -1656,11 +1876,16 @@ static void runSand() {
 static int showCard5(const Card *c) {
   auto animate = [&](int frameMs, std::function<void(int)> draw) {
     uint32_t t0 = millis();
-    for (int f = 0; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
+    int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
+    for (; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
       draw(f);
-      int r = pump(frameMs);
-      if (r) return r;
+      int r = pumpFrame(frameMs);
+      if (r) {
+        animSave(c, f + 1);
+        return r;
+      }
     }
+    animSave(c, f);
     return 0;
   };
   auto scrollItem = [&](int minMs, int textW, std::function<void(int)> draw) {  // draw(x): x scrolls once
@@ -1669,7 +1894,7 @@ static int showCard5(const Card *c) {
     while (millis() - t0 < 30000) {
       draw(x);
       if (--x < -textW && millis() - t0 > (uint32_t)minMs) break;
-      int r = pump(35);
+      int r = pumpFrame(35);
       if (r) return r;
     }
     return 0;
@@ -1679,9 +1904,7 @@ static int showCard5(const Card *c) {
       uint32_t col = 0xFFC000;
       String sub = nextGameLine(nowUtc(), col);
       return animate(33, [&](int f) {
-        if (drawFlapClock(nowUtc(), sub, col, f) && f > 0 && CFG.flapSound && soundReady &&
-            !(CFG.quietAtNight && isNight(nowUtc())))
-          soundPlay("flap");
+        if (drawFlapClock(nowUtc(), sub, col, f) && f > 0 && CFG.flapSound && autoSoundOk()) soundPlay("flap");
       });
     }
     case CARD_DIALS: {
@@ -1697,13 +1920,20 @@ static int showCard5(const Card *c) {
       return animate(100, [&](int f) {
         drawLifeWeeks(nowUtc(), CFG.birthYear, CFG.birthMonth, CFG.birthDay, CFG.lifeYears, f);
       });
-    case CARD_EYES:
+    case CARD_EYES: {
+      MicListen mic(CFG.micReact);
+      uint32_t startled = 0;
       return animate(33, [&](int f) {
         float gx = 0, gy = 0.3f;
         if (motion().present) logicalGravity(displayRotation(), gx, gy);
-        int mood = (int32_t)(excitedUntil - millis()) > 0 ? 1 : isNight(nowUtc()) ? 2 : 0;
+        if (mic.loud()) startled = millis() + 1500;
+        int mood = (int32_t)(startled - millis()) > 0             ? 3
+                   : (int32_t)(excitedUntil - millis()) > 0 ? 1
+                   : isNight(nowUtc())                      ? 2
+                                                            : 0;
         drawEyes(f, gx, gy, mood);
       });
+    }
     case CARD_EIGHTBALL:
       return animate(33, [&](int f) {
         bool go = cardShaken || cardTapped;
@@ -1728,7 +1958,9 @@ static int showCard5(const Card *c) {
       pet.lastSeen = (uint32_t)nowUtc();
       uint32_t lastPlay = 0;
       bool cheer = (int32_t)(excitedUntil - millis()) > 50000;  // a score in the last ten seconds
+      MicListen mic(CFG.micReact);
       int r = animate(33, [&](int f) {
+        if (mic.loud()) petStartle();
         uint32_t now = (uint32_t)nowUtc();
         bool fed = cardTapped;
         cardTapped = false;
@@ -1773,7 +2005,7 @@ static int showCard5(const Card *c) {
         uint32_t t0 = millis();
         for (int f = 0; millis() - t0 < 4000; f++) {
           drawParkWaits(p, pg, f);
-          int r = pump(100);
+          int r = pumpFrame(100);
           if (r) return r;
         }
       }
@@ -1879,7 +2111,7 @@ static int showCardInner(const Card *c) {
         frameMs = drawTetrisClock(now, tetrisFirst) ? 35 : 250;
         tetrisFirst = false;
       } else drawClockFace(now, wx, left, col, busyNow(), hol >= 0 ? holidayInfo(hol).color : 0x707070);
-      int r = pump(frameMs);
+      int r = pumpFrame(frameMs);
       if (r) return r;
     } while (millis() - t0 < (uint32_t)dwell * 1000);
     return 0;
@@ -1931,7 +2163,7 @@ static int showCardInner(const Card *c) {
       int w = textWidth(c->game.lastPlay);
       for (int x = 64; x > -w; x -= 2) {
         drawFootball(c->game, nowUtc(), false, x);
-        int r = pump(30);
+        int r = pumpFrame(30);
         if (r) return r;
       }
     }
@@ -1972,7 +2204,7 @@ static int showCardInner(const Card *c) {
     if (r) return r;
     for (int off = 1; off <= maxOff; off++) {
       drawTextCard(title, tc, right, rc, lines, off);
-      r = pump(75);
+      r = pumpFrame(75);
       if (r) return r;
     }
     return maxOff ? pump(2500) : 0;
@@ -1996,7 +2228,7 @@ static int showCardInner(const Card *c) {
     while (millis() - t0 < (uint32_t)c->dwell * 1000) {
       bool falling = drawTetrisClock(nowUtc(), first);
       first = false;
-      int r = pump(falling ? 35 : 250);
+      int r = falling ? pumpFrame(35) : pump(250);
       if (r) return r;
     }
     return 0;
@@ -2013,7 +2245,7 @@ static int showCardInner(const Card *c) {
         case CARD_SNAKE: drawSnake(f); break;
         default: drawBreakout(f); break;
       }
-      int r = pump(frameMs);
+      int r = pumpFrame(frameMs);
       if (r) return r;
     }
     return 0;
@@ -2023,7 +2255,7 @@ static int showCardInner(const Card *c) {
     int frame = 0;
     while (millis() - t0 < (uint32_t)c->dwell * 1000) {
       drawHoliday(*c, frame++);
-      int r = pump(60);
+      int r = pumpFrame(60);
       if (r) return r;
     }
     return 0;
@@ -2043,9 +2275,12 @@ static int showCardInner(const Card *c) {
     drawWeatherDetail(wx);
     return pump(c->dwell * 1000);
   }
-  if (c->kind == CARD_YAHOO) {
-    drawYahoo(*c);
-    return pump(c->dwell * 1000);
+  if (c->kind == CARD_YAHOO) {  // projection, then win probability, 2 s each
+    for (int half = 0; half < c->dwell / 2; half++) {
+      drawYahoo(*c, half % 2 == 1);
+      if (int r = pump(2000)) return r;
+    }
+    return 0;
   }
   // fantasy: scroll the stat line across the bottom
   int width = c->text.length() * 6;
@@ -2054,7 +2289,7 @@ static int showCardInner(const Card *c) {
   while (millis() - t0 < (uint32_t)max(c->dwell * 1000, (width + 64) * 35)) {
     drawScrollFrame(c->title, c->live ? 0xFFC000 : 0x707070, c->text, x);
     if (width > 64 && --x < -width) x = 64;
-    int r = pump(35);
+    int r = pumpFrame(35);
     if (r) return r;
   }
   return 0;
@@ -2072,29 +2307,202 @@ static void stopFocus() { focusOn = false; }
 
 static bool quietNow() { return CFG.quietAtNight && isNight(nowUtc()); }
 
-// The tap menu (double tap on any ordinary screen): tap = next entry, double tap (or the wheel press / BOOT hold) =
-// choose, 6 s of nothing = back to the screens. Entries are focus, games, favorites and clock.
+// Animation pacing: wait only for what is left of the frame. Showing a frame (the flip) waits for the panel to
+// finish its current refresh, ~21 ms; waiting the whole frame time on top of that ran animations 35-40% slow.
+static int pumpFrame(uint32_t frameMs) {
+  uint32_t spent = millis() - lastPumpEnd;  // drawing + flip since pump() last returned
+  return pump(spent < frameMs ? frameMs - spent : 1);
+}
+
+// Tilting the clock left/right (like a steering wheel, about 13 degrees) steps through a menu: one step on tipping,
+// then repeats while it's held over.
+static GameInput readTilt(float basePitch, int rotation);
+struct MenuMotion {  // while one of these lives, taps aren't voided by the tilting used to move in the menu
+  MenuMotion() { motionMenuMode(true); }
+  ~MenuMotion() { motionMenuMode(false); }
+};
+struct TiltStepper {
+  MenuMotion menu;
+  uint32_t last = 0;
+  int held = 0;
+  int step() {
+    if (!motion().present) return 0;
+    float r = readTilt(0, displayRotation()).roll;
+    int d = r > 0.45f ? 1 : r < -0.45f ? -1 : 0;
+    if (!d) {
+      held = 0;
+      return 0;
+    }
+    if (held && millis() - last < (held == 1 ? 600u : 300u)) return 0;
+    last = millis();
+    held++;
+    return d;
+  }
+};
+
+// The tap menu (double tap on any ordinary screen): tap or tilt = next entry, double tap (or the wheel press / BOOT
+// hold) = choose, 8 s of nothing = back to the screens.
+enum MenuId { MENU_HOME, MENU_JUMP, MENU_BACK, MENU_STAY, MENU_CLOCK, MENU_GAMES, MENU_FOCUS, MENU_TIMER, MENU_FAVS };
 static int tapMenu() {
   HoldBanners hold;
-  static const char *const items[] = {"FOCUS", "GAMES", "FAVS ONLY", "CLOCK", "TIMER"};
-  constexpr int n = sizeof items / sizeof items[0];
+  const MenuId ids[] = {MENU_JUMP, MENU_BACK, MENU_STAY, MENU_CLOCK, MENU_GAMES, MENU_FOCUS, MENU_TIMER, MENU_FAVS};
+  const char *items[] = {"JUMP TO", "BACK", pinKey.length() ? "ROTATE" : "STAY HERE", "CLOCK", "GAMES", "FOCUS",
+                         "TIMER", "FAVS ONLY"};
+  constexpr int n = sizeof ids / sizeof ids[0];
   displaySetRotation(motionLandscapeRotation());
   int sel = 0;
+  TiltStepper tilt;
   uint32_t last = millis();
-  while (millis() - last < 6000) {
-    int first = std::max(0, sel - 3);  // the menu shows 4 rows: scroll to keep the choice in view
+  while (millis() - last < 8000) {
+    int first = std::max(0, std::min(sel - 1, n - 4));  // 4 rows: keep the choice in view, one row of context above
     drawTapMenu(sel - first, items + first, std::min(4, n - first));
-    int r = pump(120);
-    if (r == 1) {
-      sel = (sel + 1) % n;
+    int r = pump(40);
+    int d = tilt.step();
+    if (r == 1) d = 1;
+    if (d) {
+      sel = (sel + d + n) % n;
       last = millis();
     } else if (r == 2 || r == 6) {
-      return sel;
+      return ids[sel];
+    } else if (r == 8) {
+      return MENU_HOME;  // the double tap opened this menu and a third knock followed: that was a triple tap
+    } else if (r == 9) {
+      return MENU_JUMP;
     } else if (r == 4 || r == 5) {
       return -1;  // something else took over (phone page, turned, shaken)
     }
   }
   return -1;
+}
+
+static void jumpTo(const String &key);
+
+// a long list, one entry at a time: tilt or tap = next, double tap = choose. Returns the index, or -1.
+static int pickList(const String &title, const std::vector<String> &labels) {
+  HoldBanners hold;
+  const int n = labels.size();
+  if (!n) return -1;
+  int sel = 0, frame = 0;
+  TiltStepper tilt;
+  uint32_t last = millis();
+  while (millis() - last < 12000) {
+    String l = foldAscii(labels[sel]);
+    int w = textWidth(l);
+    // a long name waits a second, slides left until its end shows, waits, and starts over
+    int x = w <= 64 ? (64 - w) / 2 : -std::max(0, std::min(frame - 25, w - 64));
+    if (w > 64 && frame > 25 + (w - 64) + 25) frame = 0;
+    drawPickMenu(title, l, sel, n, x);
+    frame++;
+    int r = pumpFrame(40);
+    int d = tilt.step();
+    if (r == 1) d = 1;
+    if (d) {
+      sel = (sel + d + n) % n;
+      frame = 0;
+      last = millis();
+    } else if (r == 2 || r == 6) {
+      return sel;
+    } else if (r == 4 || r == 5 || r == 8) {
+      if (r == 8) jumpTo("clock");
+      return -3;  // -3: leave the menus altogether
+    }
+  }
+  return -1;
+}
+
+// which "Jump to" list a screen sits in
+static int cardGroup(CardKind k) {
+  switch (k) {
+    case CARD_CLOCK: case CARD_TETRIS: case CARD_NIXIE: case CARD_BIGCLOCK: case CARD_WORDCLOCK: case CARD_PCLOCK:
+    case CARD_BINARY: case CARD_SUNARC: case CARD_CITY: case CARD_WORLD: case CARD_SAND: case CARD_FLAP:
+    case CARD_DIALS: case CARD_TERMINAL: case CARD_SLOTS: case CARD_PROGRESS: case CARD_WEEKS: case CARD_SUNMOON:
+      return 0;  // clocks
+    case CARD_GAME: case CARD_FANTASY: case CARD_YAHOO: case CARD_UFC: case CARD_STANDINGS: case CARD_WINPROB:
+    case CARD_GOLF: case CARD_NEXTGAME: case CARD_HIGHLIGHT: case CARD_FPTS: case CARD_PLAYOFF: case CARD_LASTPLAY:
+    case CARD_PICKEM: case CARD_FLYW: case CARD_YSCORES: case CARD_YSTAND:
+      return 2;  // sports
+    case CARD_RAIN: case CARD_FIRE: case CARD_BOUNCE: case CARD_SNAKE: case CARD_BREAKOUT: case CARD_IMAGES:
+    case CARD_AQUARIUM: case CARD_PENDULUM: case CARD_CRADLE: case CARD_WATER: case CARD_BEER: case CARD_HOURGLASS:
+    case CARD_LAVA: case CARD_VISUALIZER: case CARD_LIFE: case CARD_EYES: case CARD_EIGHTBALL: case CARD_PARTY:
+    case CARD_MAZE: case CARD_PET: case CARD_SANDTIMER: case CARD_NOISE:
+      return 1;  // apps and toys
+    default:
+      return 3;  // info
+  }
+}
+
+// Back: the screens shown most recently, newest last
+static std::vector<String> shownKeys;
+static void noteShown(const Card *c) {
+  if (!c) return;
+  String k = pinKeyOf(*c);
+  if (shownKeys.empty() || shownKeys.back() != k) shownKeys.push_back(k);
+  if (shownKeys.size() > 16) shownKeys.erase(shownKeys.begin());
+}
+static void jumpTo(const String &key) {
+  if (!rot.select(key)) {
+    drawMessage("NOT NOW", "not in list", 0x707070);
+    pump(900);
+    return;
+  }
+  if (pinKey.length()) {  // staying put: stay on the new one
+    pinKey = key;
+    savePin();
+  }
+}
+static void goBack() {
+  if (shownKeys.size() < 2) {
+    drawMessage("BACK", "nothing yet", 0x707070);
+    pump(900);
+    return;
+  }
+  shownKeys.pop_back();  // the one on screen now
+  String k = shownKeys.back();
+  shownKeys.pop_back();  // shown again (and noted again) next
+  jumpTo(k);
+}
+static void toggleStay() {
+  const Card *c = rot.current();
+  if (pinKey.length() || !c) {
+    pinKey = "";
+    drawMessage("ROTATING", "", 0xFFC000);
+  } else {
+    pinKey = pinKeyOf(*c);
+    drawMessage("STAYING", "tap = next", 0xFFC000);
+  }
+  savePin();
+  pump(1000);
+}
+// Jump to: pick a list (clocks, apps, sports, info), then a screen in it
+static void runJump() {
+  static const char *const groupNames[] = {"CLOCKS", "APPS", "SPORTS", "INFO"};
+  std::vector<String> keys[4], labels[4], seen;
+  for (auto &c : rot.all()) {
+    if (motionPortrait() != isPortraitCard(c.kind) && !isAnyOrientCard(c.kind)) continue;  // shown the other way up
+    String k = pinKeyOf(c);
+    if (CFG.has(seen, k)) continue;
+    seen.push_back(k);
+    int g = cardGroup(c.kind);
+    keys[g].push_back(k);
+    labels[g].push_back(cardLabel(c));
+  }
+  std::vector<int> groups;
+  std::vector<String> names;
+  for (int g = 0; g < 4; g++)
+    if (!keys[g].empty()) groups.push_back(g), names.push_back(String(groupNames[g]) + " " + String(keys[g].size()));
+  displaySetRotation(motionLandscapeRotation());
+  while (true) {
+    int gi = pickList("JUMP TO", names);
+    if (gi < 0) return;
+    int g = groups[gi];
+    int ci = pickList(groupNames[g], labels[g]);
+    if (ci >= 0) {
+      jumpTo(keys[g][ci]);
+      return;
+    }
+    if (ci == -3) return;
+    // nothing picked in that list: back to the lists
+  }
 }
 
 static void chooseClockFace() {
@@ -2175,7 +2583,7 @@ static void checkChime() {
   const Meeting *m = nextMeeting(meetings, now);
   if (!m || m->start == lastChimeFor || m->start - now > CFG.chimeMinutes * 60L) return;
   lastChimeFor = m->start;
-  if (soundReady && !quietNow()) soundPlay("chime");
+  if (autoSoundOk()) soundPlay("chime");
   String when = "IN " + durationText(m->start - now);
   uint32_t t0 = millis();
   bool flip = false;
@@ -2241,10 +2649,11 @@ void setup() {
   petLoad();
   {
     Preferences pr;  // pick'em season record
-    pr.begin("pickem", true);
-    pickemW = pr.getInt("w", 0);
-    pickemL = pr.getInt("l", 0);
-    pr.end();
+    if (pr.begin("pickem", false)) {  // read-write, so the first boot creates it instead of logging an error
+      pickemW = pr.getInt("w", 0);
+      pickemL = pr.getInt("l", 0);
+      pr.end();
+    }
   }
   orientKey = motionPortrait() ? 'P' : 'L';
   Serial.printf("[display] driver=%s brightness=%d swap_gb=%d\n", CFG.panelDriver.c_str(), CFG.brightness,
@@ -2280,7 +2689,15 @@ void setup() {
   // Every network the clock has joined is remembered: use whichever one is in range. If none is (or it's the
   // first boot), WiFiManager tries the last one, then opens the "PixelPressbox-Setup" network to add a new one.
   wifiLoad();
-  if (!wifiConnectSaved() && !wm.autoConnect("PixelPressbox-Setup")) ESP.restart();
+  bool joined = wifiConnectSaved();
+  // after a power cut the router takes a minute or two to come back: keep trying the saved networks for ~2 min
+  // before falling back to the setup network
+  for (uint32_t t0 = millis(); !joined && !wifiSaved().empty() && millis() - t0 < 120000;) {
+    drawMessage("WIFI...", "retrying");
+    delay(5000);
+    joined = wifiConnectSaved();
+  }
+  if (!joined && !wm.autoConnect("PixelPressbox-Setup")) ESP.restart();
   wifiRemember(WiFi.SSID(), WiFi.psk());
 
   configTzTime(CFG.tz.c_str(), "pool.ntp.org", "time.nist.gov");
@@ -2289,7 +2706,7 @@ void setup() {
   webBegin();
   Serial.printf("Ready: http://pixelpressbox.local  (%s)  firmware %s\n", WiFi.localIP().toString().c_str(), FW_VERSION);
   drawMessage("LOADING", "");
-  if (soundReady) soundPlay("startup");
+  if (autoSoundOk()) soundPlay("startup");  // not at 3 am after a power blip
   otaSetMainTask();
   xTaskCreatePinnedToCore(netTask, "net", 16384, nullptr, 1, nullptr, 0);
 }
@@ -2366,6 +2783,29 @@ static GameInput readTilt(float basePitch, int rotation) {
   return in;
 }
 
+// game menus and screens: same pacing as pumpFrame() (the flip already took most of the frame)
+static void frameDelay(uint32_t ms) {
+  static uint32_t mark = 0;
+  uint32_t spent = millis() - mark;
+  delay(spent < ms ? ms - spent : 1);
+  mark = millis();
+}
+
+// paused (laid flat during a game): tap = play on, double tap = quit, 2 minutes = quit. Returns 0 to play on, or
+// the gameTick() code that ends the game.
+static int gamePause() {
+  uint32_t t0 = millis();
+  int f = 0;
+  while (millis() - t0 < 120000) {
+    drawMessage("PAUSED", (f++ / 45) % 2 ? "2TAP=QUIT" : "TAP=PLAY", 0x40A0FF);
+    int t = gameTick();
+    if (t == 1) return 0;
+    if (t == 2 || t == 99 || t >= 10) return t;
+    frameDelay(33);
+  }
+  return 2;
+}
+
 static void runGames(int start) {
   // standing on its end: the portrait game (BLOCKFALL) starts straight away; the menu is landscape-only
   if (motionPortrait() && (start < 0 || start >= G_COUNT)) start = G_BLOCKFALL;
@@ -2384,6 +2824,7 @@ static void runGames(int start) {
       displaySetRotation(rotation);
       skipPortrait(1);
       uint32_t idle = millis(), menuOpened = idle, lastMove = 0;
+      MenuMotion menuMotion;
       while (true) {
         int t = gameTick();
         if (t == 2) return;
@@ -2406,7 +2847,7 @@ static void runGames(int start) {
         }
         if (millis() - idle > 20000) return;
         drawGameMenu(sel, gameBest(sel), frame++);
-        delay(33);
+        frameDelay(33);
       }
     }
     inMenu = false;
@@ -2419,17 +2860,35 @@ static void runGames(int start) {
       int t = gameTick();
       if (t == 2) return;
       drawGameReady(sel, frame++);
-      delay(33);
+      frameDelay(33);
     }
     float basePitch = tilt ? motion().gz : 0;  // "lean back" is measured from how you were holding it
     gameReset(sel, esp_random());
-    uint32_t started = millis(), next = millis();
+    uint32_t started = millis(), next = millis(), flatAt = 0;
     int quit = 0;
+    if (tilt) motionSetGameMode(true);  // every knock is a tap at once; no double tap to quit by accident
     while (true) {
       int t = gameTick();
       if (t == 2 || t == 99 || t >= 10) {
         quit = t;
         break;
+      }
+      if (tilt && motion().flat) {  // laid down flat for a moment: pause
+        if (!flatAt) flatAt = millis();
+        if (millis() - flatAt > 1200) {
+          motionSetGameMode(false);
+          int p = gamePause();
+          if (p) {
+            quit = p;
+            break;
+          }
+          motionSetGameMode(true);
+          flatAt = 0;
+          next = millis();
+          continue;
+        }
+      } else {
+        flatAt = 0;
       }
       GameInput in = tilt ? readTilt(basePitch, rotation) : gameAutopilot(sel);
       in.tap = tilt ? t == 1 : in.tap;
@@ -2441,6 +2900,7 @@ static void runGames(int start) {
       if (wait > 0) delay(wait);
       else next = millis();
     }
+    motionSetGameMode(false);
     if (quit == 2) return;
     if (quit == 99) {
       inMenu = true;
@@ -2471,7 +2931,7 @@ static void runGames(int start) {
         break;
       }
       drawGameOver(sel, sc, nb ? sc : best, nb, frame++);
-      delay(33);
+      frameDelay(33);
     }
     if (!again) {
       if (gameIsPortrait(sel) && motionPortrait()) return;  // still on its end: back to the tall screens
@@ -2486,22 +2946,53 @@ void loop() {
   displaySetBrightness(flatSleeping ? 0 : isNight(now) ? CFG.nightBrightness : CFG.brightness);
   soundSetVolume(CFG.volume);
 
-  static uint32_t wifiLostAt = 0;
+  // WiFi dropped: keep showing screens (the clock still knows the time and has the last data) while it
+  // reconnects in the background. Only before the time was ever set is there nothing to show but a message.
+  static uint32_t wifiLostAt = 0, wifiKickAt = 0, wifiSearchAt = 0;
   if (WiFi.status() != WL_CONNECTED) {
-    drawMessage("NO WIFI", "retrying", 0xFF2020);
-    if (!wifiLostAt) wifiLostAt = millis();
-    if (millis() - wifiLostAt > 20000) {  // still gone: look for any of the other remembered networks
-      wifiLostAt = millis();
-      if (!wifiConnectSaved(10000)) WiFi.reconnect();
-    } else {
-      WiFi.reconnect();
+    if (!wifiLostAt) wifiLostAt = wifiKickAt = millis(), wifiSearchAt = 0;
+    if (millis() - wifiLostAt > 30000 && (!wifiSearchAt || millis() - wifiSearchAt > 120000)) {
+      // still gone: look for any of the remembered networks (takes 10-30 s, so at most every 2 minutes)
+      drawMessage("NO WIFI", "searching", 0xFF2020);
+      wifiConnectSaved(10000);
+      wifiSearchAt = wifiKickAt = millis();
+    } else if (millis() - wifiKickAt > 15000) {
+      WiFi.reconnect();  // not every loop: each call restarts an attempt that may be about to succeed
+      wifiKickAt = millis();
     }
-    pump(3000);
-    return;
+    if (!offlineLong && millis() - wifiLostAt > 600000) {
+      offlineLong = true;
+      forceRebuild = true;
+    }
+    if (now < 1700000000) {
+      drawMessage("NO WIFI", "retrying", 0xFF2020);
+      pump(3000);
+      return;
+    }
+  } else {
+    if (wifiLostAt) {
+      Serial.printf("[wifi] back on %s after %lus\n", WiFi.SSID().c_str(), (unsigned long)((millis() - wifiLostAt) / 1000));
+      wifiRemember(WiFi.SSID(), WiFi.psk());  // the one it's on now goes first next boot
+    }
+    wifiLostAt = 0;
+    if (offlineLong) {
+      offlineLong = false;
+      forceRebuild = true;
+    }
   }
-  wifiLostAt = 0;
   displaySetRotation(motionLandscapeRotation());  // messages, focus, celebrations: landscape (or upside down)
-  rebuild();  // cheap; keeps "IN 12M" style titles fresh. The rotator keeps its place.
+  // Rebuilding the playlist copies every card and game (40-70 ms on the clock: a visible hitch each time a screen
+  // ended), so it runs every 30 s ("IN 12M" titles change by the minute), or at once after something changed.
+  static uint32_t lastRebuild = 0;
+  static bool lastFav = favOnly;
+  bool rebuilt = false;
+  if (rot.empty() || forceRebuild || favOnly != lastFav || millis() - lastRebuild > 30000) {
+    rebuild();  // the rotator keeps its place
+    lastRebuild = millis();
+    forceRebuild = false;
+    lastFav = favOnly;
+    rebuilt = true;
+  }
   updateStatus();
   while (!pendingCelebrations.empty()) {
     celebrate(pendingCelebrations.front());
@@ -2523,9 +3014,28 @@ void loop() {
     petHousekeeping();
   }
 
-  updateCardsJson();
+  if (rebuilt) updateCardsJson();  // the phone's card list
   if (pinKey.length() && !rot.select(pinKey)) rot.select("clock");  // pinned card gone for now (game over?): clock
+  noteShown(rot.current());
   int r = showCard(rot.current());
+  if (r == 8) {  // triple tap: straight to the clock
+    jumpTo("clock");
+    return;
+  }
+  if (r == 10) {  // phone page: show one card now
+    String k = webJumpRequest;
+    if (k == "drive" && !rot.select(k)) {
+      drawMessage("DRIVE TIME", "not ready yet", 0x707070);  // no route data yet: the phone page says why
+      pump(1500);
+      return;
+    }
+    jumpTo(k);
+    return;
+  }
+  if (r == 9) {  // tipped back: Jump to (landscape only; the menus aren't drawn for a clock on its end)
+    if (!motionPortrait()) runJump();
+    return;
+  }
   if (r == 7) {  // a news alert: show it, then carry on with the same card
     showNewsBanner();
     return;
@@ -2539,20 +3049,28 @@ void loop() {
     return;
   }
   if (r == 6) {  // double tap: the tap menu (on its end it just starts the focus timer, as before)
-    int c = motionPortrait() ? 0 : tapMenu();
-    if (c == 0) {
+    int c = motionPortrait() ? MENU_FOCUS : tapMenu();
+    if (c == MENU_FOCUS) {
       startFocus(CFG.focusMinutes, false);
-    } else if (c == 1) {
+    } else if (c == MENU_HOME) {
+      jumpTo("clock");
+    } else if (c == MENU_JUMP) {
+      runJump();
+    } else if (c == MENU_BACK) {
+      goBack();
+    } else if (c == MENU_STAY) {
+      toggleStay();
+    } else if (c == MENU_GAMES) {
       runGames(-1);
       motionTakeTap();
       orientKey = 0;
-    } else if (c == 2) {
+    } else if (c == MENU_FAVS) {
       favOnly = !favOnly;
       drawMessage(favOnly ? "FAVS ONLY" : "ALL GAMES", "", 0xFFC000);
       pump(1000);
-    } else if (c == 3) {
+    } else if (c == MENU_CLOCK) {
       chooseClockFace();
-    } else if (c == 4) {
+    } else if (c == MENU_TIMER) {
       runSandSetup();
     }
     return;
@@ -2563,7 +3081,9 @@ void loop() {
     favOnly = !favOnly;
     drawMessage(favOnly ? "FAVS ONLY" : "ALL GAMES", "", 0xFFC000);
     pump(1000);
-  } else if (r != 4 && rot.current()) {
+  } else if (r == 4) {
+    forceRebuild = true;
+  } else if (rot.current()) {
     if (pinKey.length()) {
       if (r == 1) {  // wheel/Next while pinned: move the pin to the next card
         rot.advance();

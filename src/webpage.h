@@ -57,7 +57,10 @@ textarea{width:100%;height:46vh;font:13px ui-monospace,Menlo,monospace}
   <select id="pin" style="width:100%" aria-label="Screen to show"></select>
   <div class="g2" style="margin-top:8px"><button class="p" data-go="/next">Next screen</button><button data-go="/pin?k=__current__">Keep this one</button></div>
   <div class="g2" style="margin-top:8px"><button data-go="/pin?k=">Rotate all</button><button data-go="/favs">Favorites only on/off</button></div>
+  <p class="mut" id="pn" style="display:none;color:var(--acc)"></p>
  </div>
+ <div class="card" id="dc"><h2>Drive time</h2><p id="dv" class="mut">Checking...</p>
+  <div class="g2"><button class="p" data-go="/jump?k=drive">Show on clock</button><button id="dr">Check now</button></div></div>
  <div class="card"><h2>Focus timer</h2><div class="g3"><button data-go="/focus?m=25">25 min</button><button data-go="/focus?m=50">50 min</button><button data-go="/focus?m=0">Stop</button></div></div>
  <div class="card"><h2>Sand timer</h2>
   <div class="g3"><button id="sm">− 15 s</button><button id="sv5" disabled style="font-size:20px">1:00</button><button id="sp">+ 15 s</button></div>
@@ -130,7 +133,15 @@ const S=[
 ['Sound',[
  ['sound.enabled','Sound','sw'],['sound.volume','Volume','rng',0,21],['sound.quiet_at_night','Quiet at night','sw'],
  ['mic.clap_control','Clap twice for the next screen','sw',0,0,'Uses the built-in microphones'],
- ['mic.sensitivity','Microphone sensitivity','sel',{low:'Low',medium:'Medium',high:'High',max:'Very high'}]]],
+ ['mic.sensitivity','Microphone sensitivity','sel',{low:'Low',medium:'Medium',high:'High',max:'Very high'}],
+ ['mic.react','Screens react to loud sounds','swon',0,0,'The pet, robot eyes and aquarium fish jump at a bang or a shout'],
+ ['mic.meter_offset','Noise meter correction (dB)','num',0,0,'Add or subtract to match a sound meter app; 0 = as built']]],
+['Yahoo Fantasy',[
+ ['yahoo.client_id','Client ID','txl',0,0,'From your app at developer.yahoo.com/apps'],
+ ['yahoo.client_secret','Client secret','txl'],
+ ['yahoo.redirect_uri','Redirect URI','txl',0,0,'Exactly as on your Yahoo app, e.g. https://localhost:8080'],
+ ['yahoo.refresh_token','Sign-in token','txl',0,0,'Run tools/yahoo_auth.py on your computer; it fills this in'],
+ ['yahoo.team_key','Team key','txl',0,0,'e.g. 461.l.12345.t.3 (the sign-in script lists your teams)']]],
 ['Fantasy football',[['fantasy_points','','fpts']]],
 ["Pick'em",[['pickem.picks','','pick']]],
 ['News alerts',[
@@ -142,10 +153,11 @@ const S=[
  ['news_alerts.quiet_from','No banners from','sel',H],['news_alerts.quiet_to','Until','sel',H]]],
 ['Stocks',[['stocks','','stk']]],
 ['Drive time',[
- ['drive_time.address','Destination','txl',0,0,'Address or place, e.g. 100 Main St, Burbank CA'],
+ ['drive_time.address','Destination','txl',0,0,'Address with city or ZIP, e.g. 100 Main St, Burbank CA'],
+ ['drive_time.from_address','Starting point','txl',0,0,'Where the clock sits, e.g. your office. Blank = the latitude/longitude under Weather'],
  ['drive_time.label','Label','txt'],
  ['drive_time.tomtom_key','TomTom key','txl',0,0,'Free at developer.tomtom.com (2,500 checks a day)'],
- ['drive_time.from_hour','Weekday commute from','sel',H],['drive_time.to_hour','Until','sel',H]]],
+ ['drive_time.from_hour','Shown more often on weekdays from','sel',H,0,'Your usual leaving time, e.g. 4 PM for the drive home'],['drive_time.to_hour','Until','sel',H]]],
 ['Work & focus',[
  ['outlook.busy_light','Busy light during meetings','sw'],['outlook.teams_presence','Use Teams status','sw'],['outlook.flagged_email','Flagged emails as to-dos','sw'],
  ['outlook.sync_tasks','Sync Microsoft To Do','sw'],
@@ -155,9 +167,9 @@ const S=[
 ['Screens in the rotation',[
  ['cards','','chips',[['Info',{weather_details:'Weather',sun_moon:'Sun & moon',date_progress:'Year progress',on_this_day:'On this day',word_of_the_day:'Word of the day',dad_jokes:'Dad jokes',trivia:'Trivia',facts_quotes:'Facts & quotes',billboard:'Billboard #1s',national_day:'National day',hacker_news:'Hacker News',surf:'Surf report',iss_map:'Space station',planets:'Planets',fly_the_w:'Win flag',launches:'Rocket launches',ride_waits:'Ride waits',stocks:'Stocks',drive_time:'Drive time',powerball:'Powerball',news_alerts:'News alerts list'}],
   ['Clocks',{nixie_clock:'Nixie',big_clock:'Big digits',word_clock:'Words',tetris_clock:'Tetris',portrait_clock:'Tall clock',binary_clock:'Binary',sun_clock:'Sun arc',city_clock:'City skyline',world_clock:'World clock',sand_clock:'Sand',split_flap_clock:'Split-flap',dials_clock:'Analog + dials',terminal_clock:'Terminal',slot_clock:'Slot machine',life_in_weeks:'Life in weeks'}],
-  ['Sports',{win_probability:'Win probability',top_performers:'Top performers',next_game:'Next game',golf:'Golf leaderboard',fantasy_points:'Fantasy points',last_play:'Last play',playoff_race:'Playoff race',pickem:"Pick'em"}],
+  ['Sports',{win_probability:'Win probability',top_performers:'Top performers',next_game:'Next game',golf:'Golf leaderboard',fantasy_points:'Fantasy points',yahoo_matchup:'Yahoo matchup',yahoo_scoreboard:'Yahoo league scores',yahoo_standings:'Yahoo standings',last_play:'Last play',playoff_race:'Playoff race',pickem:"Pick'em"}],
   ['Fun',{pet:'Pixel pet',robot_eyes:'Robot eyes',fortune_ball:'Fortune ball (shake)',party_tools:'Dice, coin & spinner (shake)',maze:'Maze'}],
-  ['Ambient',{fireplace:'Fireplace',digital_rain:'Digital rain',aquarium:'Aquarium',bouncing_logo:'Bouncing logo',snake:'Snake',breakout:'Breakout',double_pendulum:'Pendulum',newtons_cradle:"Newton's cradle",water:'Water',images:'My pictures',beer:'Beer glass',hourglass:'Hourglass',lava_lamp:'Lava lamp',game_of_life:'Game of Life',visualizer:'Sound visualizer',planes:'Planes overhead'}]]],
+  ['Ambient',{fireplace:'Fireplace',digital_rain:'Digital rain',aquarium:'Aquarium',bouncing_logo:'Bouncing logo',snake:'Snake',breakout:'Breakout',double_pendulum:'Pendulum',newtons_cradle:"Newton's cradle",water:'Water',images:'My pictures',beer:'Beer glass',hourglass:'Hourglass',lava_lamp:'Lava lamp',game_of_life:'Game of Life',visualizer:'Sound visualizer',noise_meter:'Noise meter',planes:'Planes overhead'}]]],
  ['cards.bounce_text','Bouncing logo text','txt'],
  ['cards.split_flap_sound','Split-flap clicks','sw',0,0,'When the minute flips (if sound is on)'],
  ['life_in_weeks.birthday','Birthday (life in weeks)','date'],
@@ -174,6 +186,7 @@ const S=[
  ['motion.mirror','Flip left and right','sw',0,0,'If tall mode shows upside down'],['motion.pitch_invert','Flip lean in games','sw']]],
 ['Updates & display panel',[
  ['auto_update.enabled','Update automatically','sw'],['auto_update.hour','Check at','sel',H],
+ ['update_password','Firmware upload password','txl',0,0,'For Upload a file (user admin). Change it from the default pixelpressbox: anyone on your WiFi could install firmware'],
  ['panel.driver','Panel chip','sel',{SHIFTREG:'Standard',FM6126A:'FM6126A',ICN2038S:'ICN2038S',FM6124:'FM6124',MBI5124:'MBI5124'},0,'Change only if the screen is blank or garbled'],
  ['panel.flip','Turn the picture upside down','sw',0,0,'If the LED panel is installed the other way up'],
  ['panel.swap_green_blue','Swap green and blue','sw']]]];
@@ -190,6 +203,7 @@ function field(d){const[p,label,t,a,b,hint]=d,v=get(p);
   for(const k in o)s.append(E('option',{value:k,textContent:o[k],selected:v!=null&&k==sv}));
   s.onchange=()=>{if(s.value!=='')set(p,kind==0?s.value=='true':kind==1?+s.value:s.value)};return row(label,hint,s)}
  if(t=='sw')return row(label,hint,sw(v,x=>set(p,x),label));
+ if(t=='swon')return row(label,hint,sw(v!==false,x=>set(p,x),label));
  if(t=='rng'){const r=E('input',{type:'range',min:a,max:b,value:v==null?a:v});r.setAttribute('aria-label',label);r.oninput=()=>set(p,+r.value);return row(label,hint,r)}
  if(t=='num'){const n=E('input',{type:'number',step:'any',value:v==null?'':v});n.setAttribute('aria-label',label);n.onchange=()=>set(p,+n.value||0);return row(label,hint,n)}
  if(t=='txt'){const n=E('input',{type:'text',value:v||'',maxLength:12});n.setAttribute('aria-label',label);n.onchange=()=>set(p,n.value);return row(label,hint,n)}
@@ -209,8 +223,8 @@ function field(d){const[p,label,t,a,b,hint]=d,v=get(p);
   const d=E('select');d.setAttribute('aria-label','Daylight saving');for(const[k,v]of[['','No DST'],['us','US DST'],['eu','EU DST'],['au','AU DST']])d.append(E('option',{value:k,textContent:v,selected:(r.dst||'')==k}));d.style.minWidth='0';d.onchange=()=>up('dst',d.value);return[n,o,d]},'Add a city','Hours from UTC in standard time, e.g. -5 for New York, 5.5 for Mumbai. Up to 4 show.');
  if(t=='fpts')return fptsEd(p);
  if(t=='date'){const n=E('input',{type:'date',value:v||''});n.setAttribute('aria-label',label);n.onchange=()=>set(p,n.value);return row(label,hint,n)}
- if(t=='txl'){const n=E('input',{type:'text',value:v||'',maxLength:120});n.setAttribute('aria-label',label);n.style.minWidth='0';
-  n.onchange=()=>{set(p,n.value.trim());if(p=='drive_time.address'){put('drive_time.lat',0);put('drive_time.lon',0)}};
+ if(t=='txl'){const n=E('input',{type:'text',value:v||'',maxLength:400});n.setAttribute('aria-label',label);n.style.minWidth='0';
+  n.onchange=()=>{set(p,n.value.trim());if(p=='drive_time.address'){put('drive_time.lat',0);put('drive_time.lon',0)}if(p=='drive_time.from_address'){put('drive_time.from_lat',0);put('drive_time.from_lon',0)}};
   const w=E('div',{className:'f',style:'display:block'},E('span',{},label));if(hint)w.firstChild.append(E('small',{},hint));n.style.width='100%';w.append(n);return w}
  if(t=='kws'){const n=E('input',{type:'text',value:(v||['trade','traded','injury','injured','out for','torn','signs','released']).join(', ')});n.setAttribute('aria-label',label);
   n.onchange=()=>set(p,n.value.toLowerCase().split(',').map(x=>x.trim()).filter(x=>x));return row(label,hint,n)}
@@ -356,7 +370,13 @@ function todo(){fetch('/todo').then(r=>r.json()).then(l=>{const u=$('tl');u.text
 $('tf').onsubmit=e=>{e.preventDefault();const v=$('nt').value.trim();if(v)fetch('/todo/add?t='+encodeURIComponent(v)).then(()=>{$('nt').value='';todo()})};
 function status(){fetch('/status').then(r=>r.json()).then(s=>{$('st').textContent=s.line||'Connected';$('ms').textContent=s.ms||'';if(!upd)$('fw').textContent='Version '+s.fw}).catch(()=>{$('st').textContent='Clock not reachable'});
  fetch('/cards').then(r=>r.json()).then(c=>{const p=$('pin');if(document.activeElement===p)return;p.textContent='';p.append(E('option',{value:'',textContent:'Rotate through everything'}));
-  c.cards.forEach(x=>p.append(E('option',{value:x.k,textContent:'Only: '+x.l,selected:x.k==c.pinned})))}).catch(()=>{})}
+  c.cards.forEach(x=>p.append(E('option',{value:x.k,textContent:'Only: '+x.l,selected:x.k==c.pinned})));
+  const pc=c.cards.find(x=>x.k==c.pinned),pn=$('pn');pn.style.display=c.pinned?'':'none';
+  pn.textContent=c.pinned?'The clock is staying on '+(pc?pc.l:c.pinned)+'. Tap Rotate all to see the other screens.':''}).catch(()=>{});drv()}
+function drv(){fetch('/drive').then(r=>r.json()).then(d=>{const v=$('dv'),to=(d.label||'drive').toLowerCase();
+ if(d.ok){const m=Math.round((Date.now()/1e3-d.at)/60);v.className='';v.textContent=d.minutes+' min to '+to+(d.delay>0?' (+'+d.delay+' traffic)':', clear roads')+' · '+d.miles+' mi · '+(m<1?'just now':m+' min ago')}
+ else{v.className='mut';v.textContent=d.status||'No drive time yet.'}}).catch(()=>{})}
+$('dr').onclick=()=>{$('dv').textContent='Asking TomTom...';fetch('/drive?refresh=1').then(()=>setTimeout(drv,5000))};
 function wifi(){fetch('/wifi').then(r=>r.json()).then(w=>{$('wc').textContent=w.current?'Connected to '+w.current:'Not connected';const u=$('wl');u.textContent='';
  w.saved.forEach(s=>{const b=E('button',{textContent:'Forget'});b.onclick=()=>{if(confirm('Forget '+s+'?'))fetch('/wifi/del?s='+encodeURIComponent(s)).then(wifi)};
   u.append(E('li',{},E('span',{},s+(s==w.current?' (in use)':'')),b))})}).catch(()=>{})}

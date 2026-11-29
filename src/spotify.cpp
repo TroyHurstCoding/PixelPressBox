@@ -12,7 +12,7 @@ static String refreshToken() {
   // Spotify may hand back a new refresh token; the newest one lives in flash.
   Preferences p;
   p.begin("spotify", true);
-  String seed = p.getString("seed", ""), rt = p.getString("rt", "");
+  String seed = p.isKey("seed") ? p.getString("seed", "") : String(), rt = p.isKey("rt") ? p.getString("rt", "") : String();
   p.end();
   return (seed != CFG.spRefresh || !rt.length()) ? CFG.spRefresh : rt;
 }

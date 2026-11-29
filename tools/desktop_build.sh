@@ -1,8 +1,8 @@
 #!/bin/bash
 # Build and run the desktop tests and screen sims (no clock needed). Needs a C++17 compiler and ArduinoJson,
 # which `pio pkg install` puts in .pio/libdeps (run any `pio run` once first).
-#   bash tools/desktop_build.sh [tl|tf|t5|sim|sim5|gsim|all]      binaries go to .pio/desktop/
-#   tl  logic tests          tf  fantasy + batch 4 feed tests     t5  batch 5 feed tests + pet tests
+#   bash tools/desktop_build.sh [tl|tf|ty|t5|sim|sim5|gsim|all]      binaries go to .pio/desktop/
+#   tl  logic tests          tf  fantasy + batch 4 feed tests     ty  Yahoo Fantasy parsers     t5  batch 5 feed tests + pet tests
 #   sim screen sim (test/sim/out/*.ppm)   sim5  batch 5 screen sim   gsim  games autopilot sim
 set -o pipefail
 P="$(cd "$(dirname "$0")/.." && pwd)"
@@ -36,6 +36,10 @@ fi
 if [[ $what == tf || $what == all ]]; then
   rm -f "$O/tf"
   build tf "$P/test/native" test_fantasy.cpp $S/{fantasy,feeds3,espn,render3,render,desk,holidays,astro}.cpp && run tf "$P/test/native"
+fi
+if [[ $what == ty || $what == all ]]; then
+  rm -f "$O/ty"
+  build ty "$P/test/native" test_yahoo.cpp $S/yahoo.cpp && run ty "$P/test/native"
 fi
 if [[ $what == t5 || $what == all ]]; then
   if [[ -f "$P/test/native/test_batch5.cpp" ]]; then

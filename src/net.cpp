@@ -57,6 +57,12 @@ static char *readBody(HTTPClient &http, size_t &len) {
   return buf;
 }
 
+// for the log: the query often holds an API key (TomTom), so leave it out
+static String forLog(const String &url) {
+  int q = url.indexOf('?');
+  return q < 0 ? url : url.substring(0, q) + "?...";
+}
+
 int httpGetJson(const String &url, JsonDocument &doc, const JsonDocument *filter, const char *bearer) {
   NetworkClientSecure client;
   prep(client);
@@ -79,13 +85,13 @@ int httpGetJson(const String &url, JsonDocument &doc, const JsonDocument *filter
                             DeserializationOption::NestingLimit(JSON_NESTING))
           : deserializeJson(doc, body, len, DeserializationOption::NestingLimit(JSON_NESTING));
       if (err) {
-        Serial.printf("JSON error %s (%u bytes) for %s\n", err.c_str(), (unsigned)len, url.c_str());
+        Serial.printf("JSON error %s (%u bytes) for %s\n", err.c_str(), (unsigned)len, forLog(url).c_str());
         code = -2;
       }
       free(body);
     }
   } else {
-    Serial.printf("[net] HTTP %d for %s\n", code, url.c_str());
+    Serial.printf("[net] HTTP %d for %s\n", code, forLog(url).c_str());
   }
   http.end();
   return code;

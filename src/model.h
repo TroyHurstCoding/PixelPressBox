@@ -167,6 +167,20 @@ struct FptsBoard {
   std::vector<FptsLine> lines;
 };
 
+// Yahoo Fantasy league (official API): one team's line in a matchup or the standings
+struct YTeam {
+  String key, name;                // "461.l.12345.t.3", "Touchdown Tom"
+  float pts = 0, proj = 0;
+  bool hasPts = false;
+  int winPct = -1;                 // Yahoo's live win probability, -1 = not given
+  int rank = 0, wins = 0, losses = 0, ties = 0;
+  float pointsFor = 0;
+};
+struct YMatch {                    // one head-to-head this week
+  YTeam a, b;
+  bool mine = false;
+};
+
 struct WorldCity {
   String name;                     // "LON"
   int utcMin = 0;                  // standard time offset from UTC in minutes
@@ -310,6 +324,10 @@ struct Settings {
   bool cardVisualizer = true, cardLife = true, cardFlights = true, cardFpts = true;
   bool clapControl = false;                // two claps = next screen (needs the microphones)
   uint8_t micGain = 0x1A;                  // ES7210 PGA gain register (0x16 low .. 0x1C very high)
+  bool micReact = true;                    // pet, robot eyes and aquarium react to sudden loud sounds
+  float micCal = 0;                        // dB added to the noise meter's reading (match a sound meter app)
+  bool cardNoise = true;                   // noise meter screen
+  bool cardYahooMatchup = true, cardYahooScores = true, cardYahooStandings = true;  // need the "yahoo" block
   std::vector<WorldCity> worldClocks{{"LA", -480, "us"}, {"NYC", -300, "us"}, {"LON", 0, "eu"}, {"TOKYO", 540, ""}};
   int flightRadiusKm = 40;
   String golfTour = "pga";
@@ -338,6 +356,8 @@ struct Settings {
   // drive time (TomTom key from developer.tomtom.com, free tier)
   String tomtomKey, driveLabel = "WORK", driveAddress;
   float driveLat = 0, driveLon = 0;                  // found from driveAddress
+  String driveFromAddress;                           // starting point; "" = the clock's location (weather lat/lon)
+  float driveFromLat = 0, driveFromLon = 0;          // found from driveFromAddress
   int driveFrom = 6, driveTo = 10;                   // hours (local) it's a priority card on weekdays
   // pick'em: picks made on the phone page
   std::vector<PickemPick> pickem;

@@ -17,7 +17,10 @@ struct Motion {
 bool motionBegin();              // probe + configure; false if no accelerometer answers
 void motionPoll();               // read at most every 20 ms; call often
 const Motion &motion();
-int motionTakeTap();             // 0 none, 1 single tap, 2 double tap (cleared when read)
+int motionTakeTap();             // 0 none, 1 single, 2 double, 3 triple tap (cleared when read)
+void motionSetGameMode(bool on); // games: every knock is a single tap at once (no double/triple, no movement check)
+void motionMenuMode(bool on);    // a tilt-to-move menu opened (true) / closed (false): taps count even after tilting
+bool motionTakeLean();           // tipped back and stood up again (cleared when read): opens Jump to
 bool motionTakeShake();          // a few hard shakes in a row (cleared when read): opens the games menu
 bool motionPortrait();           // orient 1 or 3 (or the config forces portrait)
 int motionLandscapeRotation();   // 0, or 2 when the clock stands upside down

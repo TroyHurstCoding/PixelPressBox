@@ -64,9 +64,11 @@ The screen shows **JOIN WIFI**. On your phone, join the WiFi network **PixelPres
 home WiFi (2.4 GHz) and enter the password. It remembers it from then on.
 
 **More than one WiFi:** the clock remembers every network it has joined (up to 8) and, at power-up or when the
-signal drops, joins whichever one is in range, strongest first. Add another ahead of time on the phone page under
-**System > WiFi** (name + password), or just take the clock there: when no remembered network is in range it opens
-**PixelPressbox-Setup** again and the new one is added to the list. **Forget** removes one. The list is kept in the
+signal drops, joins whichever one is in range, strongest first (then tries the rest, so hidden networks work too).
+Add another ahead of time on the phone page under **System > WiFi** (name + password), or just take the clock
+there: when none of the remembered networks answers for about 2 minutes it opens **PixelPressbox-Setup** again and
+the new one is added to the list. If WiFi drops, the clock keeps showing its screens (after 10 minutes it leaves
+out live scores, which would be frozen) and reconnects in the background. **Forget** removes one. The list is kept in the
 board's own memory, not on the SD card.
 
 ## 4. Settings from your phone
@@ -86,7 +88,7 @@ To try the page on a computer without the clock: `python3 tools/preview_page.py`
 | `show_all` | Leagues where every game rotates in (`nfl: true`) |
 | `celebrate` | Flash + sound on scores (NBA off by default — it'd never stop) |
 | `fantasy_players` | Players whose live stat lines scroll by |
-| `night` | Dim hours/brightness. `sound.quiet_at_night` mutes celebrations then |
+| `night` | Dim hours/brightness. `sound.quiet_at_night` mutes the clock's own sounds then (they also stay quiet during meetings and calls) |
 | `sound.volume` | 0–21 |
 | `timezone` | POSIX TZ string; Pacific is `PST8PDT,M3.2.0,M11.1.0` |
 | `panel.driver` | `SHIFTREG` (Seengreat default). **Blank/garbled/dim?** try `FM6126A`, then `ICN2038S` |
@@ -237,6 +239,10 @@ Turn any of them off under `"cards"` in config.json, or with the chips under Set
   starts over when it settles. A tap drops in a glider.
 - **Sound visualizer** (`visualizer`): a 16-band spectrum from the board's own microphones. Only in the rotation
   when the microphones answer at startup.
+- **Noise meter** (`noise_meter`): how loud the room is, in dB, with a word for it (QUIET, CALM, TALKING, LOUD,
+  ROWDY, OUCH!), the loudest moment since the screen came up, and the last minute as a graph. The reading is
+  approximate (no calibration). If a sound meter app on your phone disagrees, set `"mic": {"meter_offset": 5}`
+  (or -5, etc.) to line them up.
 - **Planes overhead** (`planes`): a radar with the planes within `"planes": {"radius_km": 40}` of your weather
   location, and the nearest ones' callsign, altitude, speed, heading and distance. From the OpenSky Network
   (anonymous, every 5 minutes to stay inside its daily limit).
@@ -260,8 +266,8 @@ The older "Stat lines to follow" list (`fantasy_players`) still shows box-score 
 ### Batch 5 cards
 Preview: `screens_preview_batch5.png`. Every card can be switched off under Settings, Screens in the rotation.
 - **Clocks:** split-flap board (digits flip with a click, second row = your team's next game), analog clock with
-  three dials (temperature, date, a ring that fills as the next game gets closer), terminal (`$ date`, a `| / - \`
-  spinner, the odd fake command), slot machine (reels spin each minute, jackpot on the hour), and **life in weeks**
+  three dials (temperature, date, a ring that fills as the next game gets closer), terminal (time, date and a `$` prompt beside a
+  3D shape spinning in text symbols, `. : - = + * # @` by brightness: a donut on even minutes, a cube on odd ones), slot machine (reels spin each minute, jackpot on the hour), and **life in weeks**
   (set your birthday under Settings; one dot per month of an 80-year life, this month blinking).
 - **Fun:** robot eyes (follow the tilt, light up when your team scores, sleepy at night), fortune ball (shake or tap
   for an answer), party tools (shake to roll dice / flip a coin / spin a wheel; tap to switch), maze (carved and solved
@@ -279,7 +285,9 @@ Preview: `screens_preview_batch5.png`. Every card can be switched off under Sett
   ride waits (queue-times.com; Disneyland by default), stocks (Robinhood stock tokens: pick symbols under Settings,
   Stocks; every 2 minutes on weekdays; day change is measured from the last price the clock saw the previous day, so
   it shows after the clock has been on through one close), drive time (needs a free TomTom key and a destination
-  under Settings, Drive time; a priority card in your weekday commute hours), Powerball (last numbers and a countdown
+  under Settings, Drive time; it starts from the clock's location under Weather, or from the Starting point you
+  enter there. It shows more often in the weekday hours you choose. The Remote tab shows the minutes and has Show on
+  clock; when there's no drive time it says why), Powerball (last numbers and a countdown
   to the next draw; no free source has the jackpot amount, so it isn't shown).
 - **BLOCKFALL** (game): stand the clock on its end and shake it. Tilt to move, tap to rotate, lean back to drop
   (a quick hard lean drops it all the way).
@@ -289,16 +297,28 @@ The board's ES7210 microphones feed the sound visualizer and, if you turn it on,
 row = next screen (`"mic": {"clap_control": true, "sensitivity": "high"}`). Claps are ignored while the clock is
 playing a sound.
 
+Screens also **react to sudden loud sounds** (a bang, a shout, a dropped pan). The pixel pet jumps with a "!" (asleep,
+it opens its eyes for a moment), the robot eyes go wide and glance aside, and the aquarium fish bolt. The clock's
+own sounds don't count. Turn it off with `"mic": {"react": false}`. The microphones only listen while one of
+these screens, the visualizer or the noise meter is up (and always, if clap control is on). Nothing is recorded
+or sent anywhere.
+
 ### Accelerometer and portrait mode
 The ADXL345 (GY-291 board) plugs into the board's 4-pin **I2C expansion port** (the small SH1.0 socket) with a
 STEMMA QT / Qwiic to female-socket cable (Adafruit 4397): VCC to VCC, GND to GND, SDA to SDA, SCL to SCL. On the GY-291
 also join **CS to VCC** (I2C mode); leave SDO unconnected (address 0x53). The clock finds it at startup; without it
 everything works as before.
-- **Tap** the case: next card. **Double tap:** opens a small menu on the panel: **FOCUS** (start the timer), **GAMES**
-  (the games menu), **FAVS ONLY** (toggle), **CLOCK** (choose the face). Tap moves down the list, double tap chooses, 6 seconds of nothing
-  closes it. How hard a tap has to be is a dropdown in Settings > Motion sensor (`"motion": {"tap_force": ...}`:
-  `verylight`, `light` (default), `firm`). On the cradle and the beer glass a single tap plays with
-  the screen instead and a double tap moves on.
+- **Tap** the case: next card. **Double tap:** opens a menu on the panel: **JUMP TO** (pick any screen in the
+  rotation from CLOCKS / APPS / SPORTS / INFO), **BACK** (the screen before), **STAY HERE** / **ROTATE** (stop or
+  resume the rotation; while staying, a tap moves to the next screen and stays there), **CLOCK** (choose the face),
+  **GAMES**, **FOCUS**, **TIMER**, **FAVS ONLY**. In every menu, tap or tilt the clock left/right (like a steering
+  wheel) to move, double tap to choose; 8 seconds of nothing closes it (12 in Jump to lists).
+- **Shortcuts:** **triple tap** = straight to the clock. **Tip the top back** (screen toward the ceiling, about
+  30-60 degrees), hold half a second and stand it up again = Jump to.
+- How hard a tap has to be is a dropdown in Settings > Motion sensor (`"motion": {"tap_force": ...}`: `verylight`,
+  `light` (default), `firm`). A tap is ignored if the clock moved more than a few degrees around it (picked up,
+  turned, set down). On the cradle and the beer glass a single tap plays with the screen instead and a double tap
+  moves on.
 - **Choose a clock face on the device:** stand it in landscape, double tap on an ordinary clock screen, single-tap to **CLOCK**, then double tap to open it. Single-tap through the faces and double tap or press the wheel to save. **P: DIGITS** and **P: ANALOG** control the portrait face. A writable microSD card makes the choice persist after restart.
 - **Turning it:** the picture stays as it is until the clock has been turned more than halfway (45°, plus a few
   degrees so it can't flicker) toward the next way up.
@@ -325,7 +345,8 @@ everything works as before.
 
 ### Games
 **Shake** the clock (a few firm shakes) or use **Games** on the phone page to open the games menu. Tilt left/right
-to pick a game, tap to start. In a game, **double tap** (or **Stop** on the phone) goes back to the cards. After a
+to pick a game, tap to start. In a game every knock is a tap, with no delay. **Lay the clock flat** to pause:
+tap to play on, double tap to quit (or **Stop** on the phone). After a
 game over, tap to play again; otherwise it returns to the menu. Best scores are kept on the clock.
 - **Dodger:** fly a plane low through a forest. Tilt to bank around the trees.
 - **TiltyBird:** lean the clock back to climb, forward to dive, through the gaps in the pipes.
@@ -363,8 +384,15 @@ The included ones are original synth sounds made by `tools/make_sounds.py`.
 1. Create an app at developer.yahoo.com/apps/create: redirect URI `https://localhost:8080`,
    permission **Fantasy Sports: Read**. Then confirm API access (name, email, Client ID) at
    sports.yahoo.com/developer/application-confirmation (Yahoo now reviews Fantasy API apps).
-2. `python3 tools/yahoo_auth.py` on your Mac → sign in → pick your team.
-3. Paste the printed `"yahoo"` block into config.json (or the phone settings page).
+2. `python3 tools/yahoo_auth.py` on your Mac: it asks for the **Client ID** and **Client Secret**, opens Yahoo's
+   sign-in, lists your football teams, then sends the `"yahoo"` block to the clock over WiFi (or prints it to
+   paste into config.json / Settings > Yahoo Fantasy on the phone page). The secret is kept only in
+   `tools/.yahoo_signin.json` (git-ignored) and in the clock's config.json.
+3. Screens (Settings > Screens > Sports chips): **Yahoo matchup** (totals, projection, Yahoo's win probability),
+   **Yahoo league scores** (every matchup this week), **Yahoo standings**, and **Fantasy points** (both
+   starting lineups with each player's Yahoo points; live/on-the-field colouring from ESPN's scoreboard).
+   While Yahoo is signed in it is the only source of fantasy scores: the ESPN-computed points from the
+   Fantasy football section are not downloaded. Polls every 2 min while a game is on, 10-30 min otherwise.
 
 ## 7. Case (v3 — flush panel, snap-together, all black)
 Generated by `case/build_case.py` (parametric; edit the numbers at the top and rerun). Preview: `case_preview.png`.

@@ -179,6 +179,10 @@ int main() {
   dump("46_bouncer_text");
   // ---- batch 3
   for (int f = 0; f < 120; f++) drawAquarium(f);
+  aquariumStartle();
+  for (int f = 120; f < 126; f++) drawAquarium(f);
+  dump("4A2_aquarium_dart");
+  for (int f = 126; f < 200; f++) drawAquarium(f);
   dump("50_aquarium");
   for (int f = 0; f < 70; f++) drawDoublePendulum(f, f == 0);
   dump("51_double_pendulum");
@@ -273,6 +277,14 @@ int main() {
   for (int i = 0; i < 16; i++) bands[i] = (uint8_t)(200 * expf(-((i - 4) * (i - 4)) / 18.0f) + 30 + (i * 37 % 50));
   for (int f = 0; f < 3; f++) drawVisualizer(bands, 16, true, f);
   dump("9H_visualizer");
+  for (int f = 0; f < 1500; f++) {  // 50 s: a quiet room, talking, a cheer
+    float t = f / 30.0f;
+    float db = t < 15 ? 36 + 2 * sinf(f * 0.3f) : t < 35 ? 58 + 8 * sinf(f * 0.11f) + 3 * sinf(f * 0.7f) : t < 40 ? 88 : 62;
+    drawNoiseMeter(db, true, f);
+  }
+  dump("9H2_noise_meter");
+  for (int f = 0; f < 40; f++) drawNoiseMeter(103, true, f);
+  dump("9H3_noise_meter_loud");
   for (int f = 0; f < 240; f++) drawLife(f, f == 0, f == 120);
   dump("9I_game_of_life");
   {
@@ -296,5 +308,13 @@ int main() {
   drawPortraitClock(parseIsoUtc("2026-11-13T00:47:00")); dumpTall("65_analog_clock");
   drawPortraitFocus(21 * 60 + 45, 25 * 60, false); dumpTall("66_portrait_focus");
   displaySetRotation(0);
+  { // on-clock navigation (2026-11-24)
+    const char *menu[] = {"JUMP TO", "BACK", "STAY HERE", "CLOCK"};
+    drawTapMenu(0, menu, 4); dump("70_tap_menu");
+    drawPickMenu("JUMP TO", "SPORTS 7", 2, 4, (64 - textWidth("SPORTS 7")) / 2); dump("71_jump_groups");
+    drawPickMenu("CLOCKS", "Big clock", 3, 12, (64 - textWidth("Big clock")) / 2); dump("72_jump_short");
+    drawPickMenu("CLOCKS", "Analog clock with dials", 9, 12, -20); dump("73_jump_long_scrolled");
+    drawMessage("PAUSED", "TAP=PLAY", 0x40A0FF); dump("74_game_paused");
+  }
   puts("rendered");
 }

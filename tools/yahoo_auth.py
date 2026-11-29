@@ -8,7 +8,8 @@ Before running: create an app at https://developer.yahoo.com/apps/create/
     "oob" also works where the form accepts it)
   - API Permissions: Fantasy Sports -> Read
   - Then confirm API access at https://sports.yahoo.com/developer/application-confirmation/
-It prints the "yahoo" block to paste into config.json on the microSD card.
+It signs you in, lists your football teams, and sends the "yahoo" block to the clock over WiFi
+(or prints it to paste into config.json).
 """
 import base64
 import json
@@ -98,7 +99,7 @@ def main():
 
 def pick_team(cid, secret, redirect, tok):
     try:
-        teams = find_teams(get("users;use_login=1/games;game_codes=nfl,nba,mlb/teams", tok["access_token"]), [])
+        teams = find_teams(get("users;use_login=1/games;game_keys=nfl/teams", tok["access_token"]), [])
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")[:600]
         print("\nSigned in to Yahoo OK, but the Fantasy API refused the request (HTTP %d)." % e.code)
@@ -120,10 +121,32 @@ def pick_team(cid, secret, redirect, tok):
 
     block = {"client_id": cid, "client_secret": secret, "redirect_uri": redirect,
              "refresh_token": tok["refresh_token"], "team_key": team_key}
+    host = input("\nSend this to the clock now? Clock address [pixelpressbox.local], or 'n' to skip: ").strip()
+    if host.lower() not in ("n", "no"):
+        try:
+            push(host or "pixelpressbox.local", block)
+            print("Saved on the clock. It restarts and shows your matchup within a couple of minutes.")
+            return
+        except Exception as e:  # clock off, other network, old firmware...
+            print("Couldn't reach the clock (%s). Paste the block by hand instead:" % e)
     print("\n---- replace the \"yahoo\" block in config.json with this ----")
     print('"yahoo": ' + json.dumps(block, indent=2))
-    print("\n(Or paste it at http://pixelpressbox.local and press Save.)")
+    print("\n(Or enter the fields under Settings > Yahoo Fantasy at http://pixelpressbox.local and press Save.)")
+
+
+def push(host, block):
+    """Merge the yahoo block into the clock's config.json over WiFi (same as the phone page's Save)."""
+    base = "http://" + host
+    with urllib.request.urlopen(base + "/config", timeout=10) as r:
+        cfg = json.load(r)
+    cfg["yahoo"] = {**cfg.get("yahoo", {}), **block}
+    body = urllib.parse.urlencode({"cfg": json.dumps(cfg, indent=2)}).encode()
+    with urllib.request.urlopen(urllib.request.Request(base + "/save", data=body), timeout=15) as r:
+        print("Clock says:", r.read().decode(errors="replace").strip())
 
 
 if __name__ == "__main__":
+    if not sys.stdin.isatty():
+        raise SystemExit("This script asks questions, so it needs a real terminal. Open the Terminal app and run:\n"
+                         "    cd ~/Desktop/PixelPressbox/Seengreat-S3 && python3 tools/yahoo_auth.py")
     main()

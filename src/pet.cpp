@@ -137,7 +137,7 @@ bool inited = false;
 float petX = 30, petDir = 1, petTarget = 30, petHop = 0;
 int waitT = 0;
 float bx = 46, bvx = 0, bh = 0, bvh = 0, ballMoved = 0;
-int chaseT = 0, eatF = 0, cheerF = 0, wakeF = 0;
+int chaseT = 0, eatF = 0, cheerF = 0, wakeF = 0;  // wakeF: frames left of a fright from a loud sound
 float snackX = 30;
 uint32_t tick = 0, seed = 1, kickT = 0;
 
@@ -342,7 +342,10 @@ void drawPet(const PetState &s, uint32_t now, bool night, int frame, bool tap, b
   if (cheer && mood != PET_EGG) { cheerF = 66; seed = gu::hash32(seed + tick); }
   if (eatF > 0) eatF--;
   if (cheerF > 0) cheerF--;
+  if (wakeF > 0) wakeF--;
   bool eating = eatF > 0, cheering = cheerF > 0 && !asleep;
+  bool startled = wakeF > 0 && mood != PET_EGG && !cheering;
+  int startT = 60 - wakeF;  // frames since the bang
   if (!cheering && cheerF > 0) cheerF = 0;
 
   // ---- ball physics: rolls with gravity when the accelerometer is live, wanders otherwise
@@ -415,12 +418,19 @@ void drawPet(const PetState &s, uint32_t now, bool night, int frame, bool tap, b
     ell(cx - 1, cy + ry * 0.2f, rx * 0.5f, ry * 0.5f, L.belly, true, false);
     int eyY = (int)floorf(cy - 1);
     uint32_t dark = nt(0x1A1424, true);
-    fill((int)cx - 4, eyY, 2, 1, dark); fill((int)cx - 1, eyY, 2, 1, dark);
-    px((int)cx - 3, eyY + 2, dark); px((int)cx - 2, eyY + 2, dark);
+    if (startled) {  // a bang woke it: eyes wide open, a little "!", no z's until it dozes off again
+      fill((int)cx - 4, eyY - 1, 1, 2, dark); fill((int)cx - 1, eyY - 1, 1, 2, dark);
+      px((int)cx - 4, eyY - 1, nt(0xFFFFFF, true)); px((int)cx - 1, eyY - 1, nt(0xFFFFFF, true));
+      px((int)cx - 3, eyY + 2, dark);
+    } else {
+      fill((int)cx - 4, eyY, 2, 1, dark); fill((int)cx - 1, eyY, 2, 1, dark);
+      px((int)cx - 3, eyY + 2, dark); px((int)cx - 2, eyY + 2, dark);
+    }
     if (stage >= 2) { px((int)cx - 4, (int)(cy - ry) - 1, nt(L.body, true)); px((int)cx + 1, (int)(cy - ry) - 1, nt(L.body, true)); }
     fill(bxl + 4, FLOOR - 6 - (int)ry + 1, 20, 3, 0);                // (clear nothing, keeps sprite on top of bed)
     ell(cx + 3, cy + ry * 0.55f, rx * 0.75f, ry * 0.5f, 0x4868B8, true, false);    // blanket
-    for (int i = 0; i < 3; i++) {
+    if (startled) text3("!", (int)cx - 2, std::max(3, (int)(cy - ry) - 8 + (startT < 6 ? 6 - startT : 0)), nt(0xFFD040, true));
+    for (int i = 0; i < 3 && !startled; i++) {
       int ph = (frame / 6 + i * 6) % 24;
       int zx = (int)cx + 6 + i * 4 + ph / 8, zy = (int)(cy - ry) - 3 - i * 3 - ph / 6;
       if (zy >= 4) text3("Z", zx, zy, nt(0x7090E8, true));
@@ -430,6 +440,7 @@ void drawPet(const PetState &s, uint32_t now, bool night, int frame, bool tap, b
     float hop = 0, squash = bobS * 0.5f;
     if (speed > 0) hop = fabsf(sinf(frame * 0.5f)) * 1.4f;
     if (cheering) { hop = fabsf(sinf((66 - cheerF) * 0.33f)) * 6.0f; squash = hop > 0.5f ? -0.8f : 1.0f; }
+    else if (startled && startT < 14) { hop = sinf(startT / 14.0f * (float)M_PI) * 5.0f; squash = -0.8f; }  // jumps
     int drawY = (int)floorf(footY - hop + 0.5f);
     // shadow
     fill((int)petX - L.r + 1, FLOOR, 2 * L.r - 2, 1, nt(0x3A2814, night));
@@ -438,7 +449,9 @@ void drawPet(const PetState &s, uint32_t now, bool night, int frame, bool tap, b
     // mood icon
     int ix = (int)petX + L.r - 1, iy = (int)(FLOOR - L.r * 2) - 7 - (int)(hop) + ((frame / 15) % 2);
     iy = std::max(iy, 5);
-    if (!eating && !cheering) {
+    if (startled && !eating) {
+      text3("!", (int)petX - 1, std::max(3, iy - 1), nt(0xFFD040, night));
+    } else if (!eating && !cheering) {
       if (mood == PET_HAPPY) sprite(ix, iy, HEART, 4, night);
       else if (mood == PET_HUNGRY) sprite(ix, iy, FOOD, 4, night);
       else if (mood == PET_GRUMPY) sprite(ix, iy, STORM, 4, night);
@@ -493,4 +506,8 @@ void drawPet(const PetState &s, uint32_t now, bool night, int frame, bool tap, b
     }
   }
   gfxEnd();
+}
+
+void petStartle() {
+  if (wakeF < 30) wakeF = 60;  // two seconds; a second bang during the fright doesn't restart it
 }

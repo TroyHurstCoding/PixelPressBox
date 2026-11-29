@@ -41,16 +41,14 @@ int main() {
   w.temp = 66; w.hi = 66;
   drawDialsClock(mk(2026, 11, 3, 12, 0, 0), w, mk(2026, 11, 3, 12, 40, 0), "DAL", 0x40FF60); dump("A2_dials_hot");
   // ---- terminal
-  time_t tt = mk(2026, 11, 12, 21, 7, 9);
-  drawTerminalClock(tt, 0);
-  drawTerminalClock(tt, 5); dump("A3_term_typing");
-  drawTerminalClock(tt, 20); dump("A3_term_date");
-  drawTerminalClock(tt, 60); dump("A3_term_full");
-  time_t tf = mk(2026, 11, 12, 21, 7, 21);
-  for (int f = 61; f <= 90; f++) drawTerminalClock(tf, f);
-  dump("A3_term_fake_cmd");
-  for (int f = 91; f <= 130; f++) drawTerminalClock(tf, f);
-  dump("A3_term_fake_out");
+  time_t tt = mk(2026, 11, 12, 21, 8, 9);  // even minute: donut
+  drawTerminalClock(tt, 0); dump("A3_term_donut_a");
+  drawTerminalClock(tt, 17); dump("A3_term_donut_b");
+  drawTerminalClock(tt, 40); dump("A3_term_donut_c");
+  time_t tf = mk(2026, 11, 12, 21, 7, 21);  // odd minute: cube
+  drawTerminalClock(tf, 9); dump("A3_term_cube_a");
+  drawTerminalClock(tf, 30); dump("A3_term_cube_b");
+  drawTerminalClock(mk(2026, 12, 3, 9, 7, 21), 55); dump("A3_term_cube_dec");
   // ---- slot
   time_t sl = mk(2026, 11, 12, 9, 42, 15);
   drawSlotClock(sl, 0); drawSlotClock(sl, 12); dump("A4_slot_spin");

@@ -40,10 +40,14 @@ bool fetchNews(const String &league, const NewsWatch &w, std::vector<NewsItem> &
 void parseNews(const JsonDocument &d, const String &league, const NewsWatch &w, std::vector<NewsItem> &out);
 
 // ---- drive time (TomTom): https://api.tomtom.com/routing/1/calculateRoute/{lat},{lon}:{lat},{lon}/json?traffic=true&key=KEY
-bool fetchDriveTime(const String &key, float fromLat, float fromLon, float toLat, float toLon, DriveTime &out);
+// *code (optional) gets the HTTP status (401/403 = key rejected, 400 = no route), so the phone page can say why.
+bool fetchDriveTime(const String &key, float fromLat, float fromLon, float toLat, float toLon, DriveTime &out,
+                    int *code = nullptr);
 void parseDriveTime(const JsonDocument &d, DriveTime &out);
 // address -> lat/lon: https://api.tomtom.com/search/2/geocode/{query}.json?limit=1&key=KEY
-bool geocodeTomTom(const String &key, const String &address, float &lat, float &lon);
+// biasLat/biasLon (when not 0,0) prefer matches near the clock, so "4424 Main St" finds the one in your town.
+bool geocodeTomTom(const String &key, const String &address, float &lat, float &lon, float biasLat = 0,
+                   float biasLon = 0, int *code = nullptr);
 bool parseGeocode(const JsonDocument &d, float &lat, float &lon);
 
 // ---- Powerball: https://data.ny.gov/resource/d6yy-54nr.json?$order=draw_date%20DESC&$limit=1

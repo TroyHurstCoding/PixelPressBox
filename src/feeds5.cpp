@@ -377,7 +377,10 @@ static String pctEncode(const String &s) {
   return o;
 }
 
-bool fetchDriveTime(const String &key, float fromLat, float fromLon, float toLat, float toLon, DriveTime &out) {
+bool fetchDriveTime(const String &key, float fromLat, float fromLon, float toLat, float toLon, DriveTime &out,
+                    int *codeOut) {
+  out.ok = false;
+  if (codeOut) *codeOut = 0;
   if (!key.length()) return false;
   JsonDocument filter;
   JsonObject s = filter["routes"][0]["summary"].to<JsonObject>();
@@ -390,6 +393,7 @@ bool fetchDriveTime(const String &key, float fromLat, float fromLon, float toLat
   JsonDocument d;
   int code = httpGetJson(String("https://api.tomtom.com/routing/1/calculateRoute/") + pos +
                              "/json?traffic=true&key=" + key, d, &filter);
+  if (codeOut) *codeOut = code;
   if (code != 200) {
     Serial.printf("[drive] failed: %d\n", code);   // never print the URL: it holds the key
     return false;
@@ -407,14 +411,23 @@ bool parseGeocode(const JsonDocument &d, float &lat, float &lon) {
   return true;
 }
 
-bool geocodeTomTom(const String &key, const String &address, float &lat, float &lon) {
+bool geocodeTomTom(const String &key, const String &address, float &lat, float &lon, float biasLat, float biasLon,
+                   int *codeOut) {
+  if (codeOut) *codeOut = 0;
   if (!key.length() || !address.length()) return false;
   JsonDocument filter;
   filter["results"][0]["position"]["lat"] = true;
   filter["results"][0]["position"]["lon"] = true;
   JsonDocument d;
+  String bias;
+  if (biasLat != 0 || biasLon != 0) {
+    char b[48];
+    snprintf(b, sizeof b, "&lat=%.4f&lon=%.4f", biasLat, biasLon);
+    bias = b;
+  }
   int code = httpGetJson(String("https://api.tomtom.com/search/2/geocode/") + pctEncode(address) +
-                             ".json?limit=1&key=" + key, d, &filter);
+                             ".json?limit=1" + bias + "&key=" + key, d, &filter);
+  if (codeOut) *codeOut = code;
   if (code != 200) {
     Serial.printf("[drive] geocode failed: %d\n", code);
     return false;

@@ -3,6 +3,7 @@
 
 #include "board.h"  // Seengreat RGB Matrix HUB75 S3 pin map
 #include "holidays.h"
+#include "render3.h"  // text3: the 3x5 font
 #include "desk.h"
 #include "tronbyt_assets.h"  // nixel tubes + big clock digits (tronbyt/apps, Apache-2.0)
 #include <cmath>
@@ -71,7 +72,7 @@ void displaySetBrightness(uint8_t b) {
 }
 
 static void begin() { dma->clearScreen(); }
-static void end() { dma->flipDMABuffer(); }
+static void end() { dma->flipDMABuffer(); }  // waits for the panel to finish its current refresh (~21 ms)
 
 // every string goes through foldAscii: the panel font has no curly quotes, dashes or accents
 static void textFolded(const String &s, int x, int y, uint32_t color, int size) {
@@ -171,6 +172,16 @@ void drawTapMenu(int sel, const char *const *items, int n) {
   end();
 }
 
+void drawPickMenu(const String &title, const String &label, int idx, int n, int x) {
+  begin();
+  text(title.substring(0, 10), 0, 0, YELLOW);
+  text(label, x, 12, WHITE);
+  text("<", 0, 24, GREY);
+  textRight(">", W - 1, 24, GREY);
+  textCenter(String(idx + 1) + "/" + String(n), 24, GREY);
+  end();
+}
+
 void drawGame(const Game &g, time_t now, bool altPhase) {
   begin();
   for (int row = 0; row < 2; row++) {
@@ -219,17 +230,23 @@ void drawClock(time_t now, const String &sub, uint32_t subColor) {
   end();
 }
 
-void drawYahoo(const Card &c) {
+// Yahoo matchup: both totals; the bottom row alternates projection / win probability (c.num, -1 = none)
+void drawYahoo(const Card &c, bool alt) {
   bool lead = c.mePts >= c.oppPts;
   begin();
-  String me = c.meName.substring(0, 5), opp = c.oppName.substring(0, 5);
+  String me = foldAscii(c.meName).substring(0, 5), opp = foldAscii(c.oppName).substring(0, 5);
   me.toUpperCase();
   opp.toUpperCase();
   text(me, 0, ROW_Y[0], lead ? GREEN : WHITE);
   textRight(String(c.mePts, 1), W - 1, ROW_Y[0], lead ? GREEN : WHITE);
   text(opp, 0, ROW_Y[1], lead ? WHITE : RED);
   textRight(String(c.oppPts, 1), W - 1, ROW_Y[1], lead ? WHITE : RED);
-  text("P " + String((int)c.meProj) + "-" + String((int)c.oppProj), 0, ROW_Y[2], GREY);
+  if (alt && c.num >= 0)
+    text("WIN " + String(c.num) + "%", 0, ROW_Y[2], c.num >= 50 ? GREEN : RED);
+  else if (c.meProj > 0 || c.oppProj > 0)
+    text("P " + String((int)lroundf(c.meProj)) + "-" + String((int)lroundf(c.oppProj)), 0, ROW_Y[2], GREY);
+  else
+    text(c.title, 0, ROW_Y[2], GREY);
   end();
 }
 
@@ -344,7 +361,12 @@ void drawTodo(const Card &c, int item, int x) {
 
 void drawCountdown(const Card &c) {
   begin();
-  textCenter(c.title.substring(0, 10), 2, c.color);
+  String t = foldAscii(c.title);
+  if (t.length() <= 10) textCenter(t, 2, c.color);
+  else {  // "THANKSGIVING", "INDEPENDENCE DAY": the small font fits 16 characters
+    t = t.substring(0, 16);
+    text3(t, (W - text3Width(t)) / 2, 3, c.color);
+  }
   if (c.num == 0) {
     textCenter("TODAY", 14, WHITE, 2);
   } else {

@@ -194,7 +194,9 @@ std::vector<Card> buildDeskCards(const std::vector<Meeting> &meetings, const std
     c.key = String("cdh:") + h.shortName;
     c.pri = PRI_COUNTDOWN;
     c.dwell = 5;
-    c.title = h.shortName;
+    c.title = h.name;  // full name ("THANKSGIVING"); the countdown screen switches to its small font when long
+    c.title.toUpperCase();
+    if (c.title.length() > 16) c.title = h.shortName;
     c.num = away;
     c.color = h.color;
     out.push_back(c);

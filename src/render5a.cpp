@@ -6,7 +6,7 @@
 using namespace gu;
 
 static const char *DOW3[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
-static const char *MON3[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DECADE_COL"};
+static const char *MON3[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
 
 // 5x7 digit bitmaps (bit 4 = left column), drawn at 2x for the big digits
 static const uint8_t DIG[10][7] = {
@@ -236,66 +236,87 @@ void drawDialsClock(time_t now, const Weather &w, time_t gameStart, const String
 // ================================================================ 3. terminal clock
 static const uint32_t TG = 0x33FF66, TG_DIM = 0x22C050, TG_HI = 0xB8FFCC;
 
-static void typed(const String &s, int x, int y, uint32_t c, float n, int *curX = nullptr, int *curY = nullptr) {
-  int len = (int)s.length();
-  int k = std::max(0, std::min(len, (int)n));
-  if (n <= 0) return;
-  txt(s.substring(0, k), x, y, c);
-  if (k < len && curX) *curX = x + k * 6, *curY = y;
+// The right side is a spinning 3D shape drawn in text symbols, like the classic terminal "donut": every 3x4-pixel cell
+// is one character from a brightness ramp (. : - = + * # @, as 2x3 glyphs), picked by how much light that bit of
+// surface catches. A donut on even minutes, a cube on odd ones. The left side is the time, the date and a prompt.
+static const int SC_COLS = 13, SC_ROWS = 8, SC_CW = 3, SC_CH = 4, SC_X0 = 24;
+static const uint8_t RAMP[8] = {  // 2x3 glyphs, 2 bits per row (bit 1 = left pixel)
+    // .            :            -            =            +            *            #            @
+    0b000001, 0b010001, 0b001100, 0b110011, 0b011101, 0b100110, 0b111011, 0b111111};
+static void shapePoint(float x, float y, float z, float nx, float ny, float nz, float cA, float sA, float cB, float sB,
+                       float D, float K, float zb[SC_ROWS][SC_COLS], float lum[SC_ROWS][SC_COLS]) {
+  // turn about the x axis by A, then about the z axis by B (point and normal alike)
+  float y1 = y * cA - z * sA, z1 = y * sA + z * cA;
+  float x2 = x * cB - y1 * sB, y2 = x * sB + y1 * cB;
+  float ny1 = ny * cA - nz * sA, nz1 = ny * sA + nz * cA;
+  float ny2 = nx * sB + ny1 * cB;
+  float zz = z1 + D, ooz = 1.0f / zz;
+  int col = (int)(SC_COLS / 2.0f + K * x2 * ooz / SC_CW), row = (int)(SC_ROWS / 2.0f - K * y2 * ooz / SC_CH);
+  if (col < 0 || col >= SC_COLS || row < 0 || row >= SC_ROWS || zz >= zb[row][col]) return;
+  zb[row][col] = zz;
+  lum[row][col] = std::max(0.0f, (ny2 - nz1) * 0.7071f);  // light from above, over the viewer's shoulder
+}
+
+static void drawSpinShape(bool cube, int frame) {
+  float zb[SC_ROWS][SC_COLS], lum[SC_ROWS][SC_COLS];
+  for (int r = 0; r < SC_ROWS; r++)
+    for (int c = 0; c < SC_COLS; c++) zb[r][c] = 1e9f, lum[r][c] = -1;
+  const float A = frame * 0.06f, B = frame * 0.03f;
+  const float cA = cosf(A), sA = sinf(A), cB = cosf(B), sB = sinf(B);
+  if (!cube) {  // torus: tube radius 1 around a ring of radius 2
+    const float D = 7, K = (SC_ROWS * SC_CH / 2.0f) * 0.92f * D / 3.0f;
+    static float ct[40], st[40], cp[90], sp[90];
+    static bool init = false;
+    if (!init) {
+      for (int j = 0; j < 40; j++) ct[j] = cosf(j * 6.2832f / 40), st[j] = sinf(j * 6.2832f / 40);
+      for (int i = 0; i < 90; i++) cp[i] = cosf(i * 6.2832f / 90), sp[i] = sinf(i * 6.2832f / 90);
+      init = true;
+    }
+    for (int j = 0; j < 40; j++)
+      for (int i = 0; i < 90; i++) {
+        float c = 2 + ct[j];
+        shapePoint(c * cp[i], c * sp[i], st[j], ct[j] * cp[i], ct[j] * sp[i], st[j], cA, sA, cB, sB, D, K, zb, lum);
+      }
+  } else {  // cube with edges 2 long, 16x16 points per face
+    const float D = 5, K = (SC_ROWS * SC_CH / 2.0f) * 0.92f * D / 1.73f;
+    for (int ax = 0; ax < 3; ax++)
+      for (int sg = -1; sg <= 1; sg += 2)
+        for (int u = 0; u < 16; u++)
+          for (int v = 0; v < 16; v++) {
+            float p[3], n[3] = {0, 0, 0};
+            p[ax] = (float)sg, n[ax] = (float)sg;
+            p[(ax + 1) % 3] = -1 + 2 * (u + 0.5f) / 16;
+            p[(ax + 2) % 3] = -1 + 2 * (v + 0.5f) / 16;
+            shapePoint(p[0], p[1], p[2], n[0], n[1], n[2], cA, sA, cB, sB, D, K, zb, lum);
+          }
+  }
+  for (int r = 0; r < SC_ROWS; r++)
+    for (int c = 0; c < SC_COLS; c++) {
+      float l = lum[r][c];
+      if (l < 0) continue;
+      uint8_t g = RAMP[std::min(7, (int)(l * 8))];
+      float br = 0.3f + 0.7f * l;
+      uint32_t col = ((uint32_t)(0x40 * br) << 16) | ((uint32_t)(0xFF * br) << 8) | (uint32_t)(0x66 * br);
+      for (int gy = 0; gy < 3; gy++)
+        for (int gx = 0; gx < 2; gx++)
+          if (g & (1 << (5 - (gy * 2 + gx)))) px(SC_X0 + c * SC_CW + gx, r * SC_CH + gy, col);
+    }
 }
 
 void drawTerminalClock(time_t now, int frame) {
-  static bool wasFake = false;
-  static int fakeF0 = 0, fakeIdx = 0;
-  static const char *CMD[5] = {"$ uptime", "$ whoami", "$ pwd", "$ fortune", "$ ping nfl"};
-  static const char *OUT[5] = {"up 4d 11h", "pressbox", "/home/clk", "go birds", "64B 12ms"};
   struct tm t;
   localtime_r(&now, &t);
   char b[16];
-  if (CFG.twelveHour) snprintf(b, sizeof b, "%d:%02d:%02d%c", hour12(t.tm_hour), t.tm_min, t.tm_sec, t.tm_hour < 12 ? 'A' : 'P');
-  else snprintf(b, sizeof b, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
-  String tm = b, ds = dateStr(t);
-  bool fake = t.tm_sec >= 20 && t.tm_sec < 44;
-  if (frame == 0) wasFake = false;
-  if (fake && !wasFake) fakeF0 = frame, fakeIdx = (int)((now / 60) % 5);
-  wasFake = fake;
-
+  snprintf(b, sizeof b, "%d:%02d", CFG.twelveHour ? hour12(t.tm_hour) : t.tm_hour, t.tm_min);
   gfxBegin();
-  int cx = -1, cy = -1;
-  const char spin[4] = {'|', '/', '-', '\\'};
-  if (!fake) {
-    typed("$ date", 0, 0, TG, frame * 0.5f + 1, &cx, &cy);
-    if (frame >= 14) typed(ds, 0, 8, TG_DIM, (frame - 14) * 1.0f + 1, &cx, &cy);
-    if (frame >= 26) typed(tm, 0, 16, TG_HI, (frame - 26) * 1.0f + 1, &cx, &cy);
-    if (frame >= 38) {
-      txt("$", 0, 24, TG);
-      cx = 12, cy = 24;
-    }
-  } else {
-    int f = frame - fakeF0;
-    txt(tm, 0, 0, TG_HI);
-    String cmd = CMD[fakeIdx], out = OUT[fakeIdx];
-    int cmdN = (int)cmd.length();
-    typed(cmd, 0, 8, TG, f * 0.5f + 1, &cx, &cy);
-    int f2 = f - cmdN * 2 - 6;
-    if (f2 >= 0) typed(out, 0, 16, TG_DIM, f2 * 1.0f + 1, &cx, &cy);
-    int f3 = f2 - (int)out.length() - 4;
-    if (f3 >= 0) {
-      txt("$", 0, 24, TG);
-      cx = 12, cy = 24;
-    }
-  }
-  // spinner top right
-  char sp[2] = {spin[t.tm_sec & 3], 0};
-  txt(String(sp), 58, 0, TG);
-  // cursor
-  if (cx >= 0) {
-    bool prompt = cy == 24;
-    if (!prompt || (frame / 15) % 2 == 0) {
-      if (prompt) cx = 8;
-      fill(cx, cy, 5, 7, TG);
-    }
-  }
+  text3(b, 1, 3, TG_HI);
+  snprintf(b, sizeof b, "%s%d", MON3[t.tm_mon], t.tm_mday);
+  text3(b, 1, 12, TG_DIM);
+  int x = 1;
+  if (CFG.twelveHour) x += text3(t.tm_hour < 12 ? "AM" : "PM", 1, 21, TG_DIM) + 3;
+  x += text3("$", x, 21, TG) + 1;
+  if ((frame / 10) % 2 == 0) fill(x, 21, 3, 5, TG);  // blinking cursor
+  drawSpinShape(t.tm_min % 2 == 1, frame);
   gfxEnd();
 }
 

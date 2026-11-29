@@ -43,10 +43,19 @@ int text8W(const String &s) { return txtW(s); }
 
 // scrolling ticker in the window [x, x+w); draw it BEFORE anything else that sits beside it (margins are masked
 // with bg). Short text is just drawn at x.
-void ticker(const String &s, int x, int y, int w, uint32_t c, int scrollX, bool big, uint32_t bg = 0) {
+// scrollX: loop (default) = how far the text has moved, counting up; once = where the text's first letter is on
+// screen, counting down from 64 (the callers that scroll a line through once: banner, alerts list, last play)
+void ticker(const String &s, int x, int y, int w, uint32_t c, int scrollX, bool big, uint32_t bg = 0,
+            bool once = false) {
   int tw = big ? text8W(s) : text3Width(s), h = big ? 8 : 5;
   if (tw <= w) {
     if (big) txt(s, x, y, c); else text3(s, x, y, c);
+    return;
+  }
+  if (once) {
+    if (big) txt(s, scrollX, y, c); else text3(s, scrollX, y, c);
+    if (x > 0) fill(0, y, x, h, bg);
+    if (x + w < sw()) fill(x + w, y, sw() - x - w, h, bg);
     return;
   }
   int gap = big ? 24 : 16, off = ((scrollX % (tw + gap)) + (tw + gap)) % (tw + gap);
@@ -377,7 +386,7 @@ void drawNewsBanner(const NewsItem &n, int frame, int scrollX) {
   // banner body
   uint32_t bg = scale(col, 0.22f);
   fill(0, y0, 64, H, bg);
-  ticker(clean3(n.headline), 4, y0 + 8, 60, 0xFFFFFF, scrollX, true, bg);
+  ticker(clean3(n.headline), 4, y0 + 8, 60, 0xFFFFFF, scrollX, true, bg, true);
   fill(0, y0, 3, H, col);
   fill(0, y0 + H - 1, 64, 1, col);
   String lg = clean3(n.league);
@@ -415,7 +424,7 @@ void drawNewsList(const std::vector<NewsItem> &items, int sel, int scrollX) {
     String h = clean3(it.headline);
     if (s) {
       fill(0, y - 1, 64, 7, scale(col, 0.25f));
-      ticker(h, 16, y, 47, 0xFFFFFF, scrollX, false, scale(col, 0.25f));
+      ticker(h, 16, y, 47, 0xFFFFFF, scrollX, false, scale(col, 0.25f), true);
       fill(0, y - 1, 1, 7, col);
     } else {
       ticker(fit3(h, 47), 16, y, 47, 0x909090, 0, false);
@@ -457,7 +466,7 @@ void drawLastPlay(const Game &g, int scrollX) {
   // last play ticker at the bottom, 6x8
   String lp = g.lastPlay.length() ? foldAscii(g.lastPlay) : String("NO PLAY YET");
   fill(0, 24, 64, 8, 0x101820);
-  ticker(lp, 1, 24, 62, 0xFFFFFF, scrollX, true, 0x101820);
+  ticker(lp, 1, 24, 62, 0xFFFFFF, scrollX, true, 0x101820, true);
   gfxEnd();
 }
 

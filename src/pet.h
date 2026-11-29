@@ -39,3 +39,5 @@ void drawPet(const PetState &s, uint32_t now, bool night, int frame, bool tap, b
              bool accel);
 // how far the ball moved this frame (pixels), so the caller can call petPlay while it's being played with
 float petBallSpeed();
+// a sudden loud sound: it jumps with a "!" (or, asleep, opens its eyes for a moment); shown on the next frames
+void petStartle();

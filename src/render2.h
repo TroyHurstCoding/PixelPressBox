@@ -5,6 +5,7 @@
 #include "model.h"
 
 void drawAquarium(int frame);
+void aquariumStartle();  // a loud sound: the fish bolt for a second or two
 void drawDoublePendulum(int frame, bool restart);
 // accel = an accelerometer is driving gravity (otherwise it runs a demo); kick = a tap just happened
 void drawCradle(int frame, float gx, float gy, bool accel, bool kick, bool restart);

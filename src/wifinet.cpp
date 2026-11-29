@@ -15,6 +15,9 @@ std::vector<int> wifiTryOrder(const std::vector<String> &saved, const std::vecto
   });
   std::vector<int> order;
   for (auto &h : hits) order.push_back(h.second);
+  // then the ones the scan didn't see (a hidden network, or one a single scan missed), most recent first
+  for (size_t i = 0; i < saved.size(); i++)
+    if (std::find(order.begin(), order.end(), (int)i) == order.end()) order.push_back((int)i);
   return order;
 }
 
@@ -87,7 +90,14 @@ const std::vector<WifiNet> &wifiSaved() { return nets; }
 bool wifiConnectSaved(uint32_t perNetworkMs) {
   if (nets.empty()) return false;
   WiFi.mode(WIFI_STA);
-  int found = WiFi.scanNetworks();
+  WiFi.disconnect();  // a connection attempt still running makes the scan fail
+  delay(100);
+  int found = -1;
+  for (int a = 0; a < 3 && found < 0; a++) {  // the first scan after WiFi starts sometimes fails (-2): retry
+    found = WiFi.scanNetworks();
+    if (found < 0) delay(500);
+  }
+  Serial.printf("[wifi] scan: %d networks\n", found);
   std::vector<String> saved, seen;
   std::vector<int> rssi;
   for (auto &n : nets) saved.push_back(n.ssid);
@@ -97,16 +107,23 @@ bool wifiConnectSaved(uint32_t perNetworkMs) {
   }
   WiFi.scanDelete();
   for (int idx : wifiTryOrder(saved, seen, rssi)) {
-    Serial.printf("[wifi] trying %s\n", nets[idx].ssid.c_str());
+    bool inRange = std::find(seen.begin(), seen.end(), nets[idx].ssid) != seen.end();
+    Serial.printf("[wifi] trying %s%s\n", nets[idx].ssid.c_str(), inRange ? "" : " (not seen in scan)");
     WiFi.disconnect();
     delay(100);
     WiFi.begin(nets[idx].ssid.c_str(), nets[idx].pass.c_str());
-    uint32_t t0 = millis();
-    while (millis() - t0 < perNetworkMs) {
-      if (WiFi.status() == WL_CONNECTED) return true;
+    uint32_t t0 = millis(), limit = inRange ? perNetworkMs : 6000;
+    while (millis() - t0 < limit) {
+      wl_status_t st = WiFi.status();
+      if (st == WL_CONNECTED) return true;
+      if (st == WL_CONNECT_FAILED && millis() - t0 > 3000) break;  // wrong password: next one
       delay(200);
     }
   }
+  // none answered: go back to the most recently used one; the WiFi driver keeps retrying it on its own
+  WiFi.disconnect();
+  delay(100);
+  WiFi.begin(nets[0].ssid.c_str(), nets[0].pass.c_str());
   return false;
 }
 

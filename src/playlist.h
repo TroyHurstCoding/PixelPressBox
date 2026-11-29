@@ -18,7 +18,9 @@ enum CardKind { CARD_GAME, CARD_FANTASY, CARD_YAHOO, CARD_CLOCK, CARD_MEETING, C
                 // batch 5
                 CARD_FLAP, CARD_DIALS, CARD_TERMINAL, CARD_SLOTS, CARD_WEEKS, CARD_EYES, CARD_EIGHTBALL, CARD_PARTY,
                 CARD_MAZE, CARD_PET, CARD_SANDTIMER, CARD_LAUNCH, CARD_PLAYOFF, CARD_WAITS, CARD_STOCK, CARD_NEWS,
-                CARD_LASTPLAY, CARD_DRIVE, CARD_LOTTO, CARD_PICKEM };
+                CARD_LASTPLAY, CARD_DRIVE, CARD_LOTTO, CARD_PICKEM, CARD_NOISE,
+                // Yahoo Fantasy league
+                CARD_YSCORES, CARD_YSTAND };
 // true for the screens drawn 32 wide x 64 tall (the clock standing on its end)
 inline bool isPortraitCard(int k) { return k == CARD_BEER || k == CARD_PCLOCK || k == CARD_HOURGLASS || k == CARD_LAVA; }
 // screens that look right either way up (they follow gravity)
