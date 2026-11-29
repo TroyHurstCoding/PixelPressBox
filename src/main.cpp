@@ -2713,7 +2713,8 @@ void setup() {
 
 // ---- games ----------------------------------------------------------------------------------------------
 // The game loop keeps the essentials of pump() running (phone page, sound, net handover, taps) but not the
-// orientation check: hard tilting is the whole point here. Double tap or the phone's Stop quits.
+// orientation check: hard tilting is the whole point here. Three quick taps go back to the games menu; laying it
+// flat pauses (double tap there quits); the phone's Stop quits.
 static int bestCache[G_COUNT];
 static bool bestLoaded = false;
 static int gameBest(int id) {
@@ -2867,11 +2868,19 @@ static void runGames(int start) {
     uint32_t started = millis(), next = millis(), flatAt = 0;
     int quit = 0;
     if (tilt) motionSetGameMode(true);  // every knock is a tap at once; no double tap to quit by accident
+    uint32_t tapAt[3] = {0, 0, 0};       // the last three taps: three inside 0.65 s = back to the games menu
     while (true) {
       int t = gameTick();
       if (t == 2 || t == 99 || t >= 10) {
         quit = t;
         break;
+      }
+      if (tilt && t == 1) {
+        tapAt[0] = tapAt[1], tapAt[1] = tapAt[2], tapAt[2] = millis();
+        if (tapAt[0] && tapAt[2] - tapAt[0] < 650) {
+          quit = 99;
+          break;
+        }
       }
       if (tilt && motion().flat) {  // laid down flat for a moment: pause
         if (!flatAt) flatAt = millis();

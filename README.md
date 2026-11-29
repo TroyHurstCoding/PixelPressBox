@@ -348,6 +348,8 @@ everything works as before.
 to pick a game, tap to start. In a game every knock is a tap, with no delay. **Lay the clock flat** to pause:
 tap to play on, double tap to quit (or **Stop** on the phone). After a
 game over, tap to play again; otherwise it returns to the menu. Best scores are kept on the clock.
+**Three quick taps** during any game go back to the games menu (in Simon and BLOCKFALL, where a tap is a move,
+tap at a normal pace; three inside about 0.6 s count as the menu gesture).
 - **Dodger:** fly a plane low through a forest. Tilt to bank around the trees.
 - **TiltyBird:** lean the clock back to climb, forward to dive, through the gaps in the pipes.
 - **MarbleRun:** tilt a marble through a maze to the exit before time runs out; each maze adds time.
@@ -359,8 +361,9 @@ game over, tap to play again; otherwise it returns to the menu. Best scores are 
 - **Simon:** watch the colours, then repeat them: tilt to choose a column, tap to press it.
 - **Lander:** lean back to fire the engine, tilt to drift, and touch down gently on the yellow pad. Each landing
   scores 50 plus leftover fuel, and the next pad is smaller with stronger gravity.
-- **BLOCKFALL** (portrait only): stand the clock on its end and shake it, or press it on the phone. Tilt to move,
-  tap to rotate, lean back to drop faster, a quick hard lean to drop all the way.
+- **BLOCKFALL** (portrait only): stand the clock on its end and shake it, or press it on the phone. A light tilt
+  moves one column (level it, then tilt again for the next); tilt hard to slide. Tap to rotate, lean back to drop
+  faster, a quick hard lean to drop all the way.
 - **Reaction:** wait for green, then tap. Five rounds; the score is 1000 minus your average time in milliseconds
   (timed to the frame, about 33 ms).
 "Lean back" is measured from how you're holding the clock when the game starts. If it comes out backwards, set

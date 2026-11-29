@@ -100,6 +100,18 @@ static bool dodgerStep(const GameInput &in) {
 static void dodgerDraw(int frame) {
   gfxBegin();
   auto hy = [&](float x) { return 9.0f + (x - 32) * dgRoll * 0.22f; };  // banked horizon
+  for (int x = 0; x < 64; x++) {  // dusk sky over a meadow whose stripes rush toward you
+    int h = (int)lroundf(hy(x));
+    for (int y = 0; y < 32; y++) {
+      if (y < h) {
+        px(x, y, mix(0x0B1440, 0x3A2A6A, clampf((float)y / std::max(1, h), 0, 1)));
+      } else {
+        float z = 21.0f / std::max(0.6f, y - h + 0.6f);
+        bool band = ((int)floorf(z * 1.5f + dgDist * 1.5f)) & 1;
+        px(x, y, mix(band ? 0x123A1C : 0x0E2E16, 0x1E5A2A, clampf((y - h) / 22.0f, 0, 1)));
+      }
+    }
+  }
   Tree *order[18];
   for (int i = 0; i < 18; i++) order[i] = &trees[i];
   std::sort(order, order + 18, [](Tree *a, Tree *b) { return a->z > b->z; });
@@ -122,7 +134,8 @@ static void dodgerDraw(int frame) {
       char ch = PLANE[r][c];
       if (ch == '.') continue;
       int dy = (int)lroundf((c - 5) * dgRoll * 0.45f);
-      px(27 + c, 24 + r + dy, ch == 'O' ? 0x404040 : (r == 3 ? 0xE0E0E8 : 0xC8C8D0));
+      bool tip = r == 3 && (c == 0 || c == 10);
+      px(27 + c, 24 + r + dy, ch == 'O' ? 0x40C8FF : tip ? 0xFF4040 : (r == 3 ? 0xF0F0F8 : 0xB8C0D0));
     }
   if ((frame / 3) % 2) px(32, 29, 0xFF8030);  // engine glow
   txtR(String(score), 0, 0xFFFFFF);
@@ -171,16 +184,27 @@ static bool birdStep(const GameInput &in) {
 }
 static void birdDraw(int frame) {
   gfxBegin();
-  for (int y = 0; y < 30; y++) fill(0, y, 64, 1, mix(0x4FA8E8, 0xBEE6FF, y / 30.0f));
-  fill(0, 30, 64, 2, 0xC8A060);
+  // a deep sky (a full bright-blue panel drowned out the bird and pipes on the LEDs)
+  for (int y = 0; y < 30; y++) fill(0, y, 64, 1, mix(0x0C2A5C, 0x3C7EC0, y / 30.0f));
+  for (int k = 0; k < 3; k++) {  // slow clouds
+    int cx = (int)(((k * 29 + 70) - frame * 0.25f * (k + 1) / 2)) % 90;
+    if (cx < 0) cx += 90;
+    cx -= 12;
+    int cy = 11 + k * 6;  // below the score
+    fill(cx, cy, 9, 2, 0x6F98C8), fill(cx + 2, cy - 1, 5, 1, 0x6F98C8);
+  }
+  int gs = (int)(frame * bdSpeed) % 4;
+  for (int x = 0; x < 64; x++) px(x, 30, ((x + gs) / 2) % 2 ? 0x6BCB3A : 0x4AA02A), px(x, 31, 0x8A6A3A);
   for (auto &p : pipes) {
     int x = (int)p.x;
-    fill(x, 0, 5, p.gap - 6, 0x3CB043);
-    fill(x, p.gap + 6, 5, 30 - (p.gap + 6), 0x3CB043);
-    fill(x, 0, 1, p.gap - 6, 0x7CD87F);
-    fill(x, p.gap + 6, 1, 30 - (p.gap + 6), 0x7CD87F);
-    fill(x - 1, p.gap - 7, 7, 1, 0x2A8A30);
-    fill(x - 1, p.gap + 6, 7, 1, 0x2A8A30);
+    for (int i = 0; i < 5; i++) {
+      uint32_t c = i == 0 ? 0x9CF07A : i == 1 ? 0x5ED83E : i == 4 ? 0x1E7A22 : 0x36B030;
+      fill(x + i, 0, 1, p.gap - 7, c);
+      fill(x + i, p.gap + 7, 1, 30 - (p.gap + 7), c);
+    }
+    fill(x - 1, p.gap - 7, 7, 1, 0x7CE85A);  // lips
+    fill(x - 1, p.gap + 6, 7, 1, 0x7CE85A);
+    px(x + 5, p.gap - 7, 0x1E7A22), px(x + 5, p.gap + 6, 0x1E7A22);
   }
   int by = (int)lroundf(bdY);
   fill(13, by - 1, 4, 3, 0xFFD23F);
@@ -268,12 +292,19 @@ static bool marbleStep(const GameInput &in) {
 }
 static void marbleDraw(int frame) {
   gfxBegin();
+  static const uint32_t WALLC[4] = {0x7A3CFF, 0x2F7BFF, 0x14C8C8, 0xC03CFF};  // a new colour scheme every maze
+  uint32_t wa = WALLC[score % 4], wb = WALLC[(score + 1) % 4];
   for (int y = 0; y < 32; y++)
     for (int x = 0; x < 64; x++)
-      if (mzWall[y][x]) px(x, y, 0x3A4A7A);
-  fill(mzGX * 4 + 1, mzGY * 4 + 1, 3, 3, (frame / 6) % 2 ? 0x101010 : 0x20FF60);  // the hole
-  fill((int)mbX, (int)mbY, 2, 2, 0xE8E8F0);
-  px((int)mbX, (int)mbY, 0xFFFFFF);
+      if (mzWall[y][x]) px(x, y, mix(wa, wb, x / 63.0f));
+      else if (((x + y) & 3) == 0) px(x, y, 0x0A0A16);
+  float pulse = 0.5f + 0.5f * sinf(frame * 0.25f);  // the hole breathes
+  fill(mzGX * 4 + 1, mzGY * 4 + 1, 3, 3, mix(0x0A4020, 0x30FF70, pulse));
+  px(mzGX * 4 + 2, mzGY * 4 + 2, 0x000000);
+  int mx = (int)mbX, my = (int)mbY;
+  fill(mx, my, 2, 2, 0xB0B8C8);
+  px(mx, my, 0xFFFFFF);
+  px(mx + 1, my + 1, 0x707888);
   int bar = std::min(64, mzTime / 30);  // seconds left, along the top edge
   fill(0, 0, bar, 1, mzTime < 10 * 30 ? 0xFF3030 : 0xFFC000);
   gfxEnd();
@@ -354,20 +385,25 @@ static void catchDraw(int frame) {
     if (!d.live) continue;
     int x = (int)d.x, y = (int)d.y;
     if (d.kind == 0) {
-      fill(x - 1, y, 3, 3, 0xE53935);
-      px(x, y - 1, 0x5D4037);
+      static const uint32_t FRUIT[4] = {0xFF2A2A, 0xFF8C1A, 0xB04CFF, 0x7CFF3A};  // apple, orange, plum, lime
+      uint32_t fc = FRUIT[((int)(d.vy * 1000) + (int)d.x) % 4];
+      fill(x - 1, y, 3, 3, fc);
+      px(x - 1, y, mix(fc, 0xFFFFFF, 0.5f));  // shine
+      px(x, y - 1, 0x4CAF50);
     } else if (d.kind == 1) {
       px(x, y - 1, 0xFFD700), fill(x - 1, y, 3, 1, 0xFFD700), px(x, y + 1, 0xFFD700);
       if ((frame / 4) % 2) px(x, y, 0xFFFFFF);
     } else {
-      fill(x - 1, y, 3, 3, 0x505050);
+      fill(x - 1, y, 3, 3, 0x30303A);
+      px(x - 1, y, 0x8080A0);  // shine, so it shows on the dark sky
+      px(x, y + 1, (frame / 4) % 2 ? 0xFF2020 : 0x30303A);  // blinking warning light
       px(x + 1, y - 1, (frame / 3) % 2 ? 0xFF4000 : 0xFFD000);  // fuse
     }
   }
   int bx = (int)lroundf(ctX);
-  fill(bx - 5, 29, 11, 3, 0x8D6E63);
-  fill(bx - 5, 28, 1, 1, 0x8D6E63);
-  fill(bx + 5, 28, 1, 1, 0x8D6E63);
+  for (int r = 0; r < 3; r++)
+    for (int c = -5; c <= 5; c++) px(bx + c, 29 + r, ((c + r) & 1) ? 0xD9963A : 0xA8682A);  // woven
+  px(bx - 5, 28, 0xD9963A), px(bx + 5, 28, 0xD9963A);
   for (int i = 0; i < ctLives; i++) fill(1 + i * 4, 1, 3, 2, 0xFF4060);
   txtR(String(score), 0, 0xFFFFFF);
   gfxEnd();
@@ -413,7 +449,8 @@ static bool breakoutStep(const GameInput &in) {
     if (boX < 0 || boX > 63) boVX = -boVX, boX = clampf(boX, 0, 63);
     if (boY < 0) boVY = -boVY, boY = 0;
     int bc = (int)boX / 8, br = ((int)boY - 3) / 3;
-    if (boY >= 3 && br >= 0 && br < 4 && bc >= 0 && bc < 8 && bricks[br][bc]) {
+    // bricks are 2 px tall with a 1 px gap under each: the ball used to bounce off the empty gap row
+    if (boY >= 3 && ((int)boY - 3) % 3 < 2 && br >= 0 && br < 4 && bc >= 0 && bc < 8 && bricks[br][bc]) {
       bricks[br][bc] = 0;
       boVY = -boVY;
       score += 10;
@@ -443,11 +480,17 @@ static void breakoutDraw(int frame) {
   gfxBegin();
   for (int r = 0; r < 4; r++)
     for (int c = 0; c < 8; c++)
-      if (bricks[r][c]) fill(c * 8, 3 + r * 3, 7, 2, ROWC[r]);
-  fill((int)lroundf(boPad) - 5, 30, 11, 1, 0xE0E0E0);
+      if (bricks[r][c]) {
+        uint32_t col = ROWC[(r + boLevel) % 4];
+        fill(c * 8, 3 + r * 3, 7, 2, col);
+        fill(c * 8, 3 + r * 3, 7, 1, mix(col, 0xFFFFFF, 0.35f));
+      }
+  int pad = (int)lroundf(boPad);
+  fill(pad - 5, 30, 11, 1, 0x40C8FF);
+  px(pad - 5, 30, 0xFFFFFF), px(pad + 5, 30, 0xFFFFFF);
   px((int)boX, (int)boY, 0xFFFFFF);
   for (int i = 0; i < boLives; i++) px(1 + i * 2, 0, 0xFF4060);
-  txtR(String(score), 23, 0x404040);
+  txtR(String(score), 23, 0x5A6478);
   (void)frame;
   gfxEnd();
 }
@@ -507,8 +550,8 @@ static void racerDraw(int frame) {
     float d = rcDist + (32 - y);  // the top of the screen is further down the road
     int c = (int)lroundf(roadCenter(d));
     bool stripe = ((int)(d / 3)) & 1;
-    fill(0, y, 64, 1, stripe ? 0x2E7D32 : 0x357A38);
-    fill(c - 14, y, 28, 1, 0x424242);
+    fill(0, y, 64, 1, stripe ? 0x14501C : 0x1C6424);
+    fill(c - 14, y, 28, 1, stripe ? 0x3A3A42 : 0x44444C);
     px(c - 14, y, stripe ? 0xFF2020 : 0xFFFFFF);  // kerbs
     px(c + 13, y, stripe ? 0xFF2020 : 0xFFFFFF);
     if (((int)(d / 4)) % 2) px(c - 5, y, 0xD0D0D0), px(c + 4, y, 0xD0D0D0);  // lane dashes
@@ -633,11 +676,14 @@ static bool pongStep(const GameInput &in) {
 }
 static void pongDraw(int frame) {
   gfxBegin();
-  for (int x = 0; x < 64; x += 4) px(x, 15, 0x202838), px(x + 1, 15, 0x202838);
-  fill((int)lroundf(cpX) - 6, 1, 13, 2, 0xFF6060);
-  fill((int)lroundf(pgX) - 6, 29, 13, 2, 0x40C0FF);
+  for (int y = 0; y < 32; y++) fill(0, y, 64, 1, mix(0x100818, 0x081020, y / 31.0f));
+  for (int x = 0; x < 64; x += 4) px(x, 15, 0x3A4A6A), px(x + 1, 15, 0x3A4A6A);
+  fill((int)lroundf(cpX) - 6, 1, 13, 2, 0xFF5050);
+  fill((int)lroundf(cpX) - 6, 1, 13, 1, 0xFFA0A0);
+  fill((int)lroundf(pgX) - 6, 29, 13, 2, 0x30B0FF);
+  fill((int)lroundf(pgX) - 6, 29, 13, 1, 0xA0E0FF);
   if (pgServe == 0 || (frame / 4) % 2) fill((int)lroundf(bX) - 1, (int)lroundf(bY) - 1, 2, 2, 0xFFFFFF);
-  txt(String(score), 1, 12, 0x506070);
+  txt(String(score), 1, 12, 0x8090B0);
   for (int i = 0; i < pgLives; i++) px(62 - i * 2, 13, 0x40C0FF);
   gfxEnd();
 }
@@ -673,7 +719,10 @@ static void simonReset() {
 }
 static bool simonStep(const GameInput &in) {
   t++;
-  smCursor = clampf((int)((in.roll + 1) * 2), 0, 3);
+  {  // four bands of tilt; leave the current pad only a little past its edge, so it doesn't flicker on a boundary
+    float pos = clampf((in.roll + 1) * 2, 0, 3.999f);
+    if (pos < smCursor - 0.15f || pos > smCursor + 1.15f) smCursor = (int)pos;
+  }
   int on = std::max(8, 18 - smLen), off = std::max(4, 7 - smLen / 3);
   if (smPhase == 0) {  // play the sequence back
     if (--smTimer > 0) return true;
@@ -710,7 +759,8 @@ static void simonDraw(int frame) {
   gfxBegin();
   for (int i = 0; i < 4; i++) {
     bool lit = smLit == i || (smPhase == 2 && (frame / 4) % 2);
-    fill(i * 16 + 1, 2, 14, 24, lit ? SM_COL[i] : mix(0x000000, SM_COL[i], 0.18f));
+    fill(i * 16 + 1, 2, 14, 24, lit ? SM_COL[i] : mix(0x000000, SM_COL[i], 0.32f));
+    if (lit) fill(i * 16 + 1, 2, 14, 1, mix(SM_COL[i], 0xFFFFFF, 0.6f));
     if (smPhase == 1 && smCursor == i) fill(i * 16 + 1, 28, 14, 2, 0xFFFFFF);
   }
   if (smPhase == 0) txtC(String(smLen), 11, 0xFFFFFF);
@@ -783,23 +833,27 @@ static bool landerStep(const GameInput &in) {
 }
 static void landerDraw(int frame) {
   gfxBegin();
-  for (int i = 0; i < 14; i++) px((i * 37 + 11) % 64, (i * 23 + 5) % 16, 0x404060);
+  for (int i = 0; i < 14; i++) px((i * 37 + 11) % 64, (i * 23 + 5) % 16, ((frame / 8 + i) % 7) ? 0x6070A0 : 0xE0E8FF);
   for (int x = 0; x < 64; x++) {
-    fill(x, ldGround[x], 1, 32 - ldGround[x], 0x3A3A44);
-    px(x, ldGround[x], 0x70707C);
+    for (int y = ldGround[x]; y < 32; y++) px(x, y, mix(0x5A4A6E, 0x241C30, (y - ldGround[x]) / 8.0f));
+    px(x, ldGround[x], 0xB0A0C8);
   }
   bool padLit = (frame / 6) % 2 || ldDone;
   fill(ldPad, ldGround[ldPad], ldPadW, 1, padLit ? 0xFFD000 : 0x806800);
   int x = (int)lroundf(ldX), y = (int)lroundf(ldY);
-  fill(x - 1, y - 1, 3, 2, 0xE0E0E0);
-  px(x - 1, y + 1, 0xA0A0A0), px(x + 1, y + 1, 0xA0A0A0);
-  if (ldBurn && !ldDone) px(x, y + 1 + (frame % 2), (frame / 2) % 2 ? 0xFF8000 : 0xFFE000);
+  fill(x - 1, y - 1, 3, 2, 0xFFC830);
+  px(x, y - 1, 0x80D8FF);  // window
+  px(x - 1, y + 1, 0xC0C0C8), px(x + 1, y + 1, 0xC0C0C8);
+  if (ldBurn && !ldDone) {
+    px(x, y + 1, 0xFFF0A0);
+    px(x, y + 2 + (frame % 2), (frame / 2) % 2 ? 0xFF6000 : 0xFFB000);
+  }
   // fuel and speed
   fill(0, 0, (int)(ldFuel * 0.2f), 1, ldFuel > 25 ? 0x30C0FF : 0xFF4040);
   bool safe = ldVY < 0.32f && fabsf(ldVX) < 0.22f;
   px(63, 0, safe ? 0x40FF60 : 0xFF3030);
   if (ldDone) txtC("LANDED", 8, 0x40FF60);
-  txt(String(score), 1, 2, 0x707080);
+  txt(String(score), 1, 2, 0x9090B0);
   gfxEnd();
 }
 static GameInput landerAuto() {
@@ -888,7 +942,7 @@ static int bfMoveCd, bfLastDir, bfLastLow, bfBag[7], bfBagN;
 static uint32_t bfFlashRows;
 static bool bfActive, bfSoftLock;
 static const uint32_t BF_COL[8] = {0, 0xFF3CAC, 0xC6FF00, 0x2BE4C8, 0xFF8A1F, 0x3AA0FF, 0xFFD23F, 0xFF5050};  // I O T S Z J L
-static const uint32_t BF_EDGE[6] = {0x303848, 0x1F5A66, 0x5A2A66, 0x66561F, 0x1F6640, 0x662A2A};
+static const uint32_t BF_EDGE[6] = {0x5068A0, 0x2A9AAA, 0x9A48B0, 0xB09A30, 0x30A868, 0xB04848};  // per level
 // base shapes (x,y) in a 3x3 box (4x4 for I); a clockwise turn maps (x,y) -> (n-1-y, x)
 static const int8_t BF_SH[7][4][2] = {{{0, 1}, {1, 1}, {2, 1}, {3, 1}}, {{1, 0}, {2, 0}, {1, 1}, {2, 1}}, {{1, 0}, {0, 1}, {1, 1}, {2, 1}},
                                       {{1, 0}, {2, 0}, {0, 1}, {1, 1}}, {{0, 0}, {1, 0}, {1, 1}, {2, 1}}, {{0, 0}, {0, 1}, {1, 1}, {2, 1}},
@@ -1004,15 +1058,21 @@ static bool blockStep(const GameInput &in) {
     if (--bfSpawnDelay > 0) return true;
     return bfSpawn();
   }
-  // sideways: a tilt past the dead zone steps once, then repeats faster the harder you tilt
-  int dir = in.roll > 0.25f ? 1 : in.roll < -0.25f ? -1 : 0;
+  // Sideways. A light lean (past 0.30) moves exactly one column; level it (under 0.15) and lean again for the next.
+  // Leaning hard (past 0.55) keeps it sliding after a 0.33 s pause, faster the harder you lean (8 to 4 frames).
+  // Before, any lean past 0.25 auto-repeated and a lean resting near that edge flickered on and off with sensor
+  // noise, each flicker a fresh step: pieces skipped past the column you were aiming for.
+  int dir = bfLastDir;
+  if (bfLastDir == 0 || in.roll * bfLastDir < 0.15f)
+    dir = in.roll > 0.30f ? 1 : in.roll < -0.30f ? -1 : 0;
   if (dir == 0) bfMoveCd = 0, bfLastDir = 0;
-  else {
-    float a = std::min(1.0f, (fabsf(in.roll) - 0.25f) / 0.6f);
-    int interval = (int)(10 - 7 * a + 0.5f);
-    if (dir != bfLastDir) bfTry(dir, 0, 0), bfMoveCd = interval + 2, bfLastDir = dir;
-    else if (--bfMoveCd <= 0) bfTry(dir, 0, 0), bfMoveCd = interval;
-  }
+  else if (dir != bfLastDir) bfTry(dir, 0, 0), bfMoveCd = 10, bfLastDir = dir;
+  else if (fabsf(in.roll) > 0.55f) {
+    if (--bfMoveCd <= 0) {
+      float a = std::min(1.0f, (fabsf(in.roll) - 0.55f) / 0.35f);
+      bfTry(dir, 0, 0), bfMoveCd = (int)(8 - 4 * a + 0.5f);
+    }
+  } else bfMoveCd = std::max(bfMoveCd, 4);  // eased off to a light lean: a short pause if you lean hard again
   if (in.tap) bfTry(0, 0, 1);
   // a quick hard lean slams the piece down
   if (in.pitch > 0.8f && bfT - bfLastLow <= 10 && !bfSoftLock) {
@@ -1068,13 +1128,18 @@ static void blockDraw(int frame) {
     for (int x = 0; x < BW; x++) {
       if (fl) { if ((bfFlash / 2) % 2) fill(BX0 + x * 3, BY0 + r * 3, 3, 3, 0xFFFFFF); else bfCell(x, r, BF_COL[bfB[r][x]]); }
       else if (bfB[r][x]) bfCell(x, r, BF_COL[bfB[r][x]]);
-      else px(BX0 + x * 3 + 1, BY0 + r * 3 + 1, 0x14161E);
+      else px(BX0 + x * 3 + 1, BY0 + r * 3 + 1, 0x1C2236);
     }
   }
   if (bfActive) {
     int gy = bfGhostY();
     bfCells(bfType, bfRot, c);
-    if (gy > bfY) for (int i = 0; i < 4; i++) { int x = BX0 + (bfX + c[i][0]) * 3, y = BY0 + (gy + c[i][1]) * 3; fill(x, y, 3, 3, mix(0, BF_COL[bfType + 1], 0.22f)); }
+    // ghost: where it will land, as hollow outlines (a 22% fill vanished on the panel)
+    if (gy > bfY) for (int i = 0; i < 4; i++) {
+      int x = BX0 + (bfX + c[i][0]) * 3, y = BY0 + (gy + c[i][1]) * 3;
+      uint32_t g = mix(0, BF_COL[bfType + 1], 0.45f);
+      fill(x, y, 3, 1, g), fill(x, y + 2, 3, 1, g), px(x, y + 1, g), px(x + 2, y + 1, g);
+    }
     for (int i = 0; i < 4; i++) if (bfY + c[i][1] >= 0) bfCell(bfX + c[i][0], bfY + c[i][1], BF_COL[bfType + 1]);
   }
   (void)frame;
@@ -1211,12 +1276,25 @@ GameInput gameAutopilot(int id) {
 }
 
 // =============================================================== menu / ready / game over
+// each game's colour, for the menu and its ready screen
+static const uint32_t GAME_COL[G_COUNT] = {0x7CE85A, 0xFFD23F, 0x9A6CFF, 0xFF5A5A, 0xFF9500, 0xFF3D00,
+                                           0x40C4FF, 0x30B0FF, 0x2DFF5A, 0xFFC830, 0x30FF70, 0xFF3CAC};
 void drawGameMenu(int sel, int best, int frame) {
   gfxBegin();
-  txtC("TILT < >", 0, 0x9CAAB6);
-  txtC(gameName(sel), 11, 0xFFD16A);
+  uint32_t acc = GAME_COL[sel % G_COUNT];
+  for (int y = 0; y < 32; y++) fill(0, y, 64, 1, mix(0x000000, acc, 0.03f + 0.07f * y / 31.0f));  // a tint of the game
+  for (int i = 0; i < G_COUNT; i++) {  // where you are in the list
+    if (gameIsPortrait(i)) continue;
+    px(3 + i * 5, 1, i == sel ? 0xFFFFFF : 0x404858);
+    if (i == sel) px(2 + i * 5, 1, acc), px(4 + i * 5, 1, acc);
+  }
+  bool nudge = (frame / 10) % 2;  // arrows that nudge outward
+  txt("<", nudge ? 0 : 1, 11, mix(0x000000, acc, 0.7f));
+  txt(">", nudge ? 59 : 58, 11, mix(0x000000, acc, 0.7f));
+  txtC(gameName(sel), 11, acc);
   String record = best > 0 ? "BEST " + String(best) : String();
-  txtC((frame / 45) % 2 && record.length() <= 10 && record.length() ? record : String("TAP=PLAY"), 23, 0x80D7FF);
+  bool showBest = (frame / 45) % 2 && record.length() && record.length() <= 10;
+  txtC(showBest ? record : String("TAP=PLAY"), 23, showBest ? 0xFFFFFF : 0x9CAAB6);
   gfxEnd();
 }
 static bool portraitScreen() { return gfxPanel()->width() < gfxPanel()->height(); }
@@ -1237,7 +1315,7 @@ void drawGameReady(int id, int frame) {
       txtC(gameName(id), 20, 0xFFC000);
     }
   } else {
-    txtC(gameName(id), 4, 0xFFC000);
+    txtC(gameName(id), 4, GAME_COL[id % G_COUNT]);
     txtC(gameHint(id), 18, (frame / 8) % 2 ? 0xFFFFFF : 0x909090);
   }
   gfxEnd();
