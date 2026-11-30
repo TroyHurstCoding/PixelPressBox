@@ -368,7 +368,7 @@ function todo(){fetch('/todo').then(r=>r.json()).then(l=>{const u=$('tl');u.text
  const b=E('button',{textContent:'×'});b.setAttribute('aria-label','Delete');b.onclick=()=>fetch('/todo/del?i='+i).then(todo);u.append(E('li',{className:x.d?'d':''},c,E('span',{},x.t),b))});
  if(!l.length)u.append(E('li',{className:'mut'},'Nothing yet'))})}
 $('tf').onsubmit=e=>{e.preventDefault();const v=$('nt').value.trim();if(v)fetch('/todo/add?t='+encodeURIComponent(v)).then(()=>{$('nt').value='';todo()})};
-function status(){fetch('/status').then(r=>r.json()).then(s=>{$('st').textContent=s.line||'Connected';$('ms').textContent=s.ms||'';if(!upd)$('fw').textContent='Version '+s.fw}).catch(()=>{$('st').textContent='Clock not reachable'});
+function status(){fetch('/status').then(r=>r.json()).then(s=>{$('st').textContent=s.line||'Connected';$('ms').textContent=s.ms||'';if(!upd)$('fw').textContent='Version '+s.fw+(s.boot?' | Running '+(s.up_min<120?s.up_min+' min':Math.floor(s.up_min/60)+' h')+', last start: '+s.boot:'')}).catch(()=>{$('st').textContent='Clock not reachable'});
  fetch('/cards').then(r=>r.json()).then(c=>{const p=$('pin');if(document.activeElement===p)return;p.textContent='';p.append(E('option',{value:'',textContent:'Rotate through everything'}));
   c.cards.forEach(x=>p.append(E('option',{value:x.k,textContent:'Only: '+x.l,selected:x.k==c.pinned})));
   const pc=c.cards.find(x=>x.k==c.pinned),pn=$('pn');pn.style.display=c.pinned?'':'none';

@@ -7,11 +7,11 @@
 
 static void *tlsCalloc(size_t count, size_t size) {
   if (size && count > SIZE_MAX / size) return nullptr;
-  // TLS record buffers are large. Leave internal RAM available for Wi-Fi and display DMA.
-  if (count * size >= 4096) {
-    if (void *buffer = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))
-      return buffer;
-  }
+  // All of TLS goes to PSRAM, not just the big record buffers: a handshake also makes hundreds of small
+  // allocations (certificate parsing, bignums) and with a few fetches in a row they used to drain internal RAM
+  // to a few hundred bytes, which is when the Wi-Fi driver ran out and rebooted the clock. Internal RAM is only
+  // the fallback.
+  if (void *buffer = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)) return buffer;
   return heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
 

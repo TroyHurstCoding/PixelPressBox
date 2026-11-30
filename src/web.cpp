@@ -76,6 +76,22 @@ static JsonVariant secretAt(JsonDocument &d, const char *obj, const char *key) {
   return o.isNull() ? JsonVariant() : o[key].as<JsonVariant>();
 }
 
+// why the clock last started: a crash, the watchdog or a power dip tells a different story from a normal restart
+static const char *bootReason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "restarted by the clock";
+    case ESP_RST_PANIC: return "crash";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "froze (watchdog)";
+    case ESP_RST_BROWNOUT: return "power dipped (brownout)";
+    case ESP_RST_USB: return "USB reset";
+    case ESP_RST_EXT: return "reset button";
+    default: return "other";
+  }
+}
+
 static String maskedConfig() {
   String text = readConfigText();
   JsonDocument d;
@@ -227,6 +243,8 @@ void webBegin() {
     d["ms"] = msStatus();
     d["fw"] = String(FW_VERSION) + " | " + lastUpdateStatus();
     if (otaBusy) d["ota"] = (uint32_t)otaBytes;
+    d["up_min"] = (uint32_t)(millis() / 60000);
+    d["boot"] = bootReason();
     String out;
     serializeJson(d, out);
     server.send(200, "application/json", out);

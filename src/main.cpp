@@ -1,3 +1,4 @@
+#include <esp_heap_caps.h>
 // PixelPressbox - desk clock + live sports for the Seengreat RGB Matrix HUB75 S3 + 64x32 HUB75 panel.
 //
 // Cards: clock (time, date, weather, busy light, next-meeting countdown), Outlook meetings, to-dos
@@ -2609,6 +2610,15 @@ static void updateStatus() {
 // ------------------------------------------------------------------ background downloads (core 0)
 static void netTask(void *) {
   for (;;) {
+    static uint32_t heapLogAt = 0;
+    if (millis() - heapLogAt > 60000) {  // internal RAM is what Wi-Fi and TLS run short of; PSRAM is plentiful
+      heapLogAt = millis();
+      Serial.printf("[heap] internal free %u, largest %u, lowest %u | psram free %u\n",
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                    (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    }
     if (WiFi.status() == WL_CONNECTED && time(nullptr) > 1700000000) {
       if (msLoginRequested) {
         msLoginRequested = false;
@@ -2635,6 +2645,9 @@ static void netTask(void *) {
 }
 
 void setup() {
+  // plain malloc puts anything under 4 KB in internal RAM; JSON documents and Strings add up fast and starve the
+  // Wi-Fi driver. Above 256 bytes, use the 8 MB PSRAM first (drivers that need internal/DMA memory ask for it)
+  if (psramFound()) heap_caps_malloc_extmem_enable(256);
   netInitTls();
   dataMtx = xSemaphoreCreateRecursiveMutex();
   xSemaphoreTakeRecursive(dataMtx, portMAX_DELAY);  // the display loop owns the data except during pump()
@@ -2699,6 +2712,7 @@ void setup() {
   }
   if (!joined && !wm.autoConnect("PixelPressbox-Setup")) ESP.restart();
   wifiRemember(WiFi.SSID(), WiFi.psk());
+  WiFi.setSleep(false);  // also when WiFiManager made the connection (see wifiConnectSaved)
 
   configTzTime(CFG.tz.c_str(), "pool.ntp.org", "time.nist.gov");
   drawMessage("SYNC", "clock...");

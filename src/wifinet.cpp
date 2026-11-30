@@ -90,6 +90,9 @@ const std::vector<WifiNet> &wifiSaved() { return nets; }
 bool wifiConnectSaved(uint32_t perNetworkMs) {
   if (nets.empty()) return false;
   WiFi.mode(WIFI_STA);
+  // No modem sleep: each wake re-arms a PHY timer from internal RAM, and if that RAM is short at that moment the
+  // Wi-Fi driver aborts and the clock reboots (ESP_ERR_NO_MEM in phy_track_pll_init). It's mains powered anyway.
+  WiFi.setSleep(false);
   WiFi.disconnect();  // a connection attempt still running makes the scan fail
   delay(100);
   int found = -1;
