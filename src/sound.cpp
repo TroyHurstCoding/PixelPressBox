@@ -370,10 +370,98 @@ bool micTakeDoubleClap() {
   return c;
 }
 
+// ---- game sounds: a tiny chip-style synth (square / triangle / noise sweeps), rendered at 22.05 kHz
+struct Seg {
+  uint8_t wave;     // 0 square, 1 triangle, 2 noise
+  uint16_t f0, f1;  // start / end frequency (Hz); noise: how often it changes value
+  uint16_t ms;
+  uint8_t vol;      // 0-100
+  bool decay;       // fade out over the segment (a pluck) instead of holding
+};
+struct Sfx {
+  uint8_t prio, n;
+  Seg seg[6];
+};
+static const Sfx SFX[] = {
+    /* NONE   */ {0, 0, {}},
+    /* TICK   */ {1, 1, {{0, 1800, 1800, 14, 22, true}}},
+    /* START  */ {2, 2, {{0, 660, 660, 70, 30, false}, {0, 990, 990, 110, 30, true}}},
+    /* POINT  */ {2, 2, {{0, 988, 988, 55, 30, false}, {0, 1319, 1319, 130, 30, true}}},
+    /* BIG    */ {4, 4, {{0, 523, 523, 70, 30, false}, {0, 659, 659, 70, 30, false}, {0, 784, 784, 70, 30, false},
+                         {0, 1047, 1047, 200, 30, true}}},
+    /* BOUNCE */ {2, 1, {{1, 520, 480, 40, 55, true}}},
+    /* BRICK  */ {2, 2, {{0, 880, 880, 35, 28, true}, {2, 6000, 3000, 30, 18, true}}},
+    /* HIT    */ {3, 1, {{0, 330, 110, 240, 35, false}}},
+    /* CRASH  */ {5, 2, {{2, 4000, 300, 420, 45, true}, {0, 110, 55, 260, 25, true}}},
+    /* THRUST */ {1, 1, {{2, 700, 500, 150, 30, false}}},
+    /* DROP   */ {2, 1, {{0, 220, 70, 80, 35, true}}},
+    /* SIMON0 */ {2, 1, {{1, 262, 262, 280, 70, true}}},
+    /* SIMON1 */ {2, 1, {{1, 330, 330, 280, 70, true}}},
+    /* SIMON2 */ {2, 1, {{1, 392, 392, 280, 70, true}}},
+    /* SIMON3 */ {2, 1, {{1, 523, 523, 280, 70, true}}},
+    /* WRONG  */ {3, 1, {{0, 110, 100, 350, 35, false}}},
+    /* GO     */ {2, 1, {{0, 1047, 1047, 90, 30, true}}},
+    /* BEST   */ {5, 6, {{0, 523, 523, 90, 30, false}, {0, 659, 659, 90, 30, false}, {0, 784, 784, 90, 30, false},
+                         {0, 1047, 1047, 90, 30, false}, {0, 784, 784, 90, 30, false}, {0, 1047, 1047, 320, 30, true}}},
+};
+static const int SFX_N = sizeof(SFX) / sizeof(SFX[0]);
+static volatile int curSfx = 0, curPrio = 0;  // what's playing (sfx id, priority); 0 = nothing / an SD clip
+
+static void playSynth(int id) {
+  const uint32_t SR = 22050;
+  rs.start(SR);
+  uint32_t lfsr = 0xACE1u, phase = 0;
+  int16_t held = 0;
+  uint32_t holdAcc = 0;
+  const Sfx &x = SFX[id];
+  for (int k = 0; k < x.n; k++) {
+    const Seg &g = x.seg[k];
+    int total = (int)(SR * g.ms / 1000), done = 0;
+    while (done < total) {
+      if (interrupted()) return;
+      int n = std::min(256, total - done);
+      for (int i = 0; i < n; i++) {
+        int j = done + i;
+        float f = g.f0 + (float)(g.f1 - g.f0) * j / total;
+        float env = g.decay ? 1.0f - (float)j / total : (j > total - 220 ? (total - j) / 220.0f : 1.0f);
+        if (j < 66) env *= j / 66.0f;  // 3 ms attack
+        int32_t amp = (int32_t)(g.vol * 327.67f * env);
+        int16_t v;
+        phase += (uint32_t)(f * 4294967296.0f / SR);
+        if (g.wave == 0) v = (phase >> 31) ? amp : -amp;
+        else if (g.wave == 1) {
+          int32_t tri = (int32_t)(phase >> 16);  // 0..65535
+          tri = tri < 32768 ? tri * 2 - 32768 : (65535 - tri) * 2 - 32768;
+          v = (int16_t)(tri * amp / 32768);
+        } else {
+          holdAcc += (uint32_t)(f * 65536.0f / SR);
+          if (holdAcc >= 65536) {
+            holdAcc &= 0xFFFF;
+            lfsr = (lfsr >> 1) ^ (-(int32_t)(lfsr & 1) & 0xB400u);
+            held = (lfsr & 1) ? 1 : -1;
+          }
+          v = held * amp;
+        }
+        inBuf[2 * i] = inBuf[2 * i + 1] = v;
+      }
+      rs.push(inBuf, n);
+      done += n;
+    }
+  }
+}
+
 static void audioTask(void *) {
   Path p;
   for (;;) {
     xQueueReceive(requests, &p, portMAX_DELAY);  // sleeps until there is something to play
+    if (p.s[0] == '#') {  // "#7": a synthesized game sound
+      playSynth(atoi(p.s + 1));
+      rs.tail();
+      lastPlayEnd = millis();
+      curSfx = curPrio = 0;
+      playing = uxQueueMessagesWaiting(requests) > 0;
+      continue;
+    }
     File f = SD.open(p.s);
     if (!f) {
       Serial.printf("[sound] couldn't open %s\n", p.s);
@@ -446,6 +534,17 @@ static String findFile(const String &base) {
   return "";
 }
 
+bool soundPlaySfx(int id) {
+  if (!ready || !CFG.soundOn || !CFG.gameSounds || id <= 0 || id >= SFX_N) return false;
+  if (playing && (curSfx == id || curPrio > SFX[id].prio)) return false;
+  Path p;
+  snprintf(p.s, sizeof p.s, "#%d", id);
+  curSfx = id, curPrio = SFX[id].prio;
+  playing = true;
+  xQueueOverwrite(requests, &p);
+  return true;
+}
+
 bool soundPlay(const String &name, const String &team) {
   if (!ready || !CFG.soundOn) return false;
   if (playing && (name == "flap" || name == "xp")) return false;  // a click never cuts off a horn or a chime
@@ -455,6 +554,7 @@ bool soundPlay(const String &name, const String &team) {
   if (!path.length() || path.length() >= sizeof(Path::s)) return false;
   Path p;
   strcpy(p.s, path.c_str());
+  curSfx = 0, curPrio = 3;  // a clip (horn, chime) outranks game blips
   playing = true;
   xQueueOverwrite(requests, &p);  // the clip playing stops at its next block and this one starts
   return true;

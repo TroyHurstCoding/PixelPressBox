@@ -128,7 +128,7 @@ class H(BaseHTTPRequestHandler):
             changed = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
             snd = {k for k in set(old.get("sound", {})) | set(new.get("sound", {}))
                    if old.get("sound", {}).get(k) != new.get("sound", {}).get(k)}
-            ok = all(k in live or (k == "sound" and snd <= {"volume", "quiet_at_night"}) for k in changed)
+            ok = all(k in live or (k == "sound" and snd <= {"volume", "quiet_at_night", "games"}) for k in changed)
             STATE["cfg"] = q["cfg"]
             return self.out("applied" if ok else "restart", "text/plain")
         if self.path == "/wifi/add":

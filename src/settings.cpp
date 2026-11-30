@@ -70,6 +70,7 @@ bool settingsLiveOnly(const JsonDocument &oldDoc, const JsonDocument &newDoc) {
     if (!strcmp(k, "sound")) {  // volume and quiet-at-night apply live; turning sound on/off needs a restart
       for (JsonPairConst s : kv.value().as<JsonObjectConst>())
         if (strcmp(s.key().c_str(), "volume") && strcmp(s.key().c_str(), "quiet_at_night") &&
+            strcmp(s.key().c_str(), "games") &&
             !same(s.value(), o["sound"][s.key().c_str()]))
           return false;
       continue;
@@ -97,7 +98,7 @@ void applySettingsLive(JsonDocument &d) {
   c.holidaySkip = t.holidaySkip, c.rotation = t.rotation;
   c.focusMinutes = t.focusMinutes, c.breakMinutes = t.breakMinutes;
   c.rainWord = t.rainWord, c.bounceText = t.bounceText;
-  c.volume = t.volume, c.quietAtNight = t.quietAtNight;
+  c.volume = t.volume, c.quietAtNight = t.quietAtNight, c.gameSounds = t.gameSounds;
 }
 
 static void parseSettings(JsonDocument &d, Settings &c) {
@@ -156,6 +157,7 @@ static void parseSettings(JsonDocument &d, Settings &c) {
   c.soundOn = d["sound"]["enabled"] | c.soundOn;
   c.volume = d["sound"]["volume"] | c.volume;
   c.quietAtNight = d["sound"]["quiet_at_night"] | c.quietAtNight;
+  c.gameSounds = d["sound"]["games"] | c.gameSounds;
 
   // desk clock
   c.clockDwell = d["clock"]["dwell"] | c.clockDwell;

@@ -39,6 +39,27 @@ static uint32_t rnd() {
   return rs;
 }
 static float fr() { return (rnd() & 0xFFFFFF) / 16777216.0f; }
+
+// ---- sound: each step may ask for one sound; the more important one wins within a frame
+static int pendingSfx = SFX_NONE;
+static int sfxRank(int s) {
+  switch (s) {
+    case SFX_CRASH: case SFX_BEST: return 5;
+    case SFX_BIG: return 4;
+    case SFX_HIT: case SFX_WRONG: return 3;
+    case SFX_TICK: case SFX_THRUST: return 1;
+    case SFX_NONE: return 0;
+    default: return 2;
+  }
+}
+static void sfx(int s) {
+  if (sfxRank(s) >= sfxRank(pendingSfx)) pendingSfx = s;
+}
+int gameTakeSfx() {
+  int s = pendingSfx;
+  pendingSfx = SFX_NONE;
+  return s;
+}
 static float clampf(float v, float a, float b) { return std::max(a, std::min(b, v)); }
 static void disc(float cx, float cy, float r, uint32_t c) {
   for (int y = (int)floorf(cy - r); y <= (int)ceilf(cy + r); y++)
@@ -183,7 +204,7 @@ static bool birdStep(const GameInput &in) {
       for (auto &q : pipes) far = std::max(far, q.x);
       p = {far + 26, 7 + (int)(rnd() % 16), false};
     }
-    if (!p.passed && p.x + 5 < 13) p.passed = true, score++;
+    if (!p.passed && p.x + 5 < 13) p.passed = true, score++, sfx(SFX_POINT);
     if (p.x < 17 && p.x + 5 > 12 && (bdY < p.gap - 5.5f || bdY > p.gap + 4.5f)) return false;
   }
   return bdY > 0 && bdY < 30;
@@ -287,11 +308,18 @@ static bool marbleStep(const GameInput &in) {
   mbVX = clampf((mbVX + in.roll * 0.06f) * 0.96f, -0.7f, 0.7f);
   mbVY = clampf((mbVY - in.pitch * 0.06f) * 0.96f, -0.7f, 0.7f);  // lean the top back: it rolls up
   if (!wallAt(mbX + mbVX, mbY)) mbX += mbVX;
-  else mbVX *= -0.3f;
+  else {
+    if (fabsf(mbVX) > 0.35f) sfx(SFX_BOUNCE);  // a real knock, not resting against a wall
+    mbVX *= -0.3f;
+  }
   if (!wallAt(mbX, mbY + mbVY)) mbY += mbVY;
-  else mbVY *= -0.3f;
+  else {
+    if (fabsf(mbVY) > 0.35f) sfx(SFX_BOUNCE);
+    mbVY *= -0.3f;
+  }
   if ((int)(mbX + 1) / 4 == mzGX && (int)(mbY + 1) / 4 == mzGY) {
     score++;
+    sfx(SFX_BIG);
     mazeBuild();
     mzTime += 15 * 30;
   }
@@ -378,9 +406,11 @@ static bool catchStep(const GameInput &in) {
       d.live = false;
       if (d.kind == 2) return false;
       score += d.kind == 1 ? 5 : 1;
+      sfx(d.kind == 1 ? SFX_BIG : SFX_POINT);
     } else if (d.y > 32) {
       d.live = false;
       if (d.kind != 2 && --ctLives <= 0) return false;
+      if (d.kind != 2) sfx(SFX_HIT);
     }
   }
   return true;
@@ -461,9 +491,11 @@ static bool breakoutStep(const GameInput &in) {
       bricks[br][bc] = 0;
       boVY = -boVY;
       score += 10;
+      sfx(SFX_BRICK);
     }
     if (boY >= 29 && boY < 30.5f && boVY > 0 && fabsf(boX - boPad) < 6) {
       boVY = -fabsf(boVY);
+      sfx(SFX_BOUNCE);
       boVX = clampf((boX - boPad) * 0.12f, -0.8f, 0.8f);
       if (fabsf(boVX) < 0.2f) boVX = (boVX < 0 || (boVX == 0 && (rnd() & 1))) ? -0.2f : 0.2f;  // never straight up
     }
@@ -472,12 +504,14 @@ static bool breakoutStep(const GameInput &in) {
   for (auto &r : bricks)
     for (auto &b : r) left |= b;
   if (!left) {
+    sfx(SFX_BIG);
     boLevel++;
     breakoutBricks();
     breakoutServe();
   }
   if (boY > 32) {
     if (--boLives <= 0) return false;
+    sfx(SFX_HIT);
     breakoutServe();
   }
   return true;
@@ -667,16 +701,19 @@ static bool pongStep(const GameInput &in) {
     bVX = sp * sinf(a);
     bVY = sp * cosf(a) * (down ? 1 : -1);
   };
-  if (bVY > 0 && bY >= 28.5f && bY < 30.5f && fabsf(bX - pgX) <= 6.5f) bounce(pgX, false), bY = 28.5f;
+  if (bVY > 0 && bY >= 28.5f && bY < 30.5f && fabsf(bX - pgX) <= 6.5f) bounce(pgX, false), bY = 28.5f, sfx(SFX_BOUNCE);
   if (bVY < 0 && bY <= 2.5f && bY > 0.5f && fabsf(bX - cpX) <= 6.5f) {
     bounce(cpX, true), bY = 2.5f;
+    sfx(SFX_BOUNCE);
     cpAim = (fr() - 0.5f) * 13;
   }
   if (bY < -1) {  // got past the clock
     score++;
+    sfx(SFX_POINT);
     pongServe(true);
   } else if (bY > 33) {
     if (--pgLives <= 0) return false;
+    sfx(SFX_HIT);
     pongServe(false);
   }
   return true;
@@ -739,6 +776,7 @@ static bool simonStep(const GameInput &in) {
       return true;
     }
     smLit = smPos % 2 == 0 ? smSeq[step] : -1;
+    if (smLit >= 0) sfx(SFX_SIMON0 + smLit);
     smTimer = smPos % 2 == 0 ? on : off;
     smPos++;
     return true;
@@ -748,11 +786,16 @@ static bool simonStep(const GameInput &in) {
     if (in.tap) {
       smLit = smCursor;
       smFlash = 8;
-      if (smCursor != smSeq[smPos]) return false;
+      if (smCursor != smSeq[smPos]) {
+        sfx(SFX_WRONG);
+        return false;
+      }
+      sfx(SFX_SIMON0 + smCursor);
       smTimer = 150;
       if (++smPos >= smLen) {
         score = smLen;
         smPhase = 2, smTimer = 30;
+        sfx(SFX_BIG);
       }
     } else if (--smTimer <= 0) {
       return false;  // too slow
@@ -817,7 +860,7 @@ static bool landerStep(const GameInput &in) {
   }
   float g = 0.010f + ldLevel * 0.0015f;
   ldBurn = (in.pitch > 0.25f || in.tap) && ldFuel > 0;
-  if (ldBurn) ldVY -= 0.024f, ldFuel -= 0.45f;
+  if (ldBurn) ldVY -= 0.024f, ldFuel -= 0.45f, sfx(SFX_THRUST);
   if (fabsf(in.roll) > 0.15f && ldFuel > 0) ldVX += in.roll * 0.006f, ldFuel -= 0.1f;
   ldVY += g;
   ldX += ldVX;
@@ -831,6 +874,7 @@ static bool landerStep(const GameInput &in) {
     if (onPad && ldVY < 0.32f && fabsf(ldVX) < 0.22f) {
       score += 50 + (int)ldFuel / 2;
       ldDone = 45;
+      sfx(SFX_BIG);
       ldVX = ldVY = 0;
       return true;
     }
@@ -890,15 +934,18 @@ static bool reactionStep(const GameInput &in) {
       if (in.tap) {
         rxLast = -1;  // too soon: counts as a full second
         rxTotal += 1000;
+        sfx(SFX_WRONG);
         rxState = 2, rxTimer = 40;
       } else if (--rxTimer <= 0) {
         rxState = 1, rxTimer = 0;
+        sfx(SFX_GO);
       }
       break;
     case 1:  // green: count frames until the tap
       rxTimer++;
       if (in.tap || rxTimer > 60) {
         rxLast = in.tap ? (int)lroundf(rxTimer * 33.3f) : 2000;
+        if (in.tap) sfx(SFX_POINT);
         rxTotal += std::min(rxLast, 1000);
         rxState = 2, rxTimer = 40;
       }
@@ -1028,6 +1075,7 @@ static void bfLockPiece() {
     bfLines += n;
     bfLevel = bfLines / 10;
     bfFlash = 16;
+    sfx(SFX_BIG);
   } else bfSpawnDelay = 5;
 }
 static bool bfTry(int dx, int dy, int drot) {
@@ -1080,12 +1128,13 @@ static bool blockStep(const GameInput &in) {
       bfTry(dir, 0, 0), bfMoveCd = (int)(8 - 4 * a + 0.5f);
     }
   } else bfMoveCd = std::max(bfMoveCd, 4);  // eased off to a light lean: a short pause if you lean hard again
-  if (in.tap) bfTry(0, 0, 1);
+  if (in.tap && bfTry(0, 0, 1)) sfx(SFX_TICK);
   // a quick hard lean slams the piece down
   if (in.pitch > 0.8f && bfT - bfLastLow <= 10 && !bfSoftLock) {
     int gy = bfGhostY();
     score += 2 * (gy - bfY);
     bfY = gy;
+    sfx(SFX_DROP);
     bfLockPiece();
     return true;
   }
@@ -1214,6 +1263,7 @@ static GameInput blockAuto() {
 // =============================================================== dispatch
 bool gameIsPortrait(int id) { return id == G_BLOCKFALL; }
 void gameReset(int id, uint32_t seed) {
+  pendingSfx = SFX_NONE;
   rs = seed ? seed : 1;
   score = 0;
   t = 0;

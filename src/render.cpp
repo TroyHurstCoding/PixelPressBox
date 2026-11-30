@@ -1303,9 +1303,10 @@ void displayBlit565(const uint16_t *px) {
 }
 
 // ---------------------------------------------------------------- nixie clock
-// Drawn, not photographed: four full-height tubes with 10x20 numerals (2 px strokes) so the time reads across a
-// room. The numeral's core is steady; only its glow breathes, each tube on its own slow wave (like the original
-// "Nixel Clock" by saltedlolly). No ghost cathodes or glass outline: on the LEDs they only cluttered the digits.
+// Four equal tubes edge to edge: a faint white glass outline, pale grey glass inside, and the bright orange
+// numeral (10x20, 2 px strokes) glowing in front. Always four digits ("09:42"), like a real tube clock. Only the
+// glow breathes, each tube on its own slow wave (after "Nixel Clock" by saltedlolly); the colon is two small
+// dots in the gap between the middle tubes.
 static int clockDigits(time_t now, int d[4]) {
   struct tm t;
   localtime_r(&now, &t);
@@ -1326,33 +1327,40 @@ static const char *const NIXIE_GLYPHS[10][10] = {  // 5x10, doubled to 10x20 whe
     {".###.", "#...#", "#...#", "#...#", ".###.", "#...#", "#...#", "#...#", "#...#", ".###."},
     {".###.", "#...#", "#...#", "#...#", "#...#", ".####", "....#", "....#", "...#.", ".##.."},
 };
-static const uint32_t NIXIE_CORE = 0xFF8A2A, NIXIE_GLOW = 0x7A2000;
+static const uint32_t NIXIE_CORE = 0xFF8A2A, NIXIE_GLOW = 0x7A2000, NIXIE_EDGE = 0x8C8C8C, NIXIE_GLASS = 0x2A2A2A;
+static const int NIXIE_W = 14, NIXIE_X[4] = {1, 17, 33, 49};  // 14 wide, 2 px apart, 1 px margins
 
-// 1 where digit `d` lights the 10x20 cell (x, y); -1 (no digit) is never lit
+// 1 where digit `d` lights the 10x20 cell (x, y)
 static bool nixieLit(int d, int x, int y) {
   if (d < 0 || x < 0 || x >= 10 || y < 0 || y >= 20) return false;
   return NIXIE_GLYPHS[d][y / 2][x / 2] == '#';
 }
 
-// one tube: numeral at x0+1, y 6 (10x20), glow ring around it; glow 0..1
+// one tube at x0: glass rows 1-30 with rounded ends, numeral at x0+2, y 6; glow 0..1
 static void nixieTube(int x0, int d, float glow) {
-  uint16_t core = c565(NIXIE_CORE), halo = c565(mixRgb(0, NIXIE_GLOW, glow));
-  const int ox = x0 + 1, oy = 6;
+  uint16_t edge = c565(NIXIE_EDGE), glass = c565(NIXIE_GLASS), core = c565(NIXIE_CORE);
+  uint16_t halo = c565(mixRgb(NIXIE_GLASS, NIXIE_GLOW, glow));
+  const int W = NIXIE_W, top = 1, bot = 30;
+  for (int y = top; y <= bot; y++)
+    for (int x = 0; x < W; x++) {
+      bool cornerOut = (y == top || y == bot) && (x < 2 || x > W - 3);  // round the ends of the tube
+      bool cornerIn = (y == top + 1 || y == bot - 1) && (x == 0 || x == W - 1);
+      if (cornerOut || cornerIn) continue;
+      bool rim = y == top || y == bot || x == 0 || x == W - 1 || ((y == top + 1 || y == bot - 1) && (x == 1 || x == W - 2));
+      dma->drawPixel(x0 + x, y, rim ? edge : glass);
+    }
+  const int ox = x0 + 2, oy = 6;
   for (int y = -1; y <= 20; y++)
     for (int x = -1; x <= 10; x++) {
-      if (nixieLit(d, x, y)) {
-        dma->drawPixel(ox + x, oy + y, core);
-        continue;
-      }
-      // the glow: a lit pixel directly beside, above or below (diagonals made the strokes blobby)
-      if (nixieLit(d, x - 1, y) || nixieLit(d, x + 1, y) || nixieLit(d, x, y - 1) || nixieLit(d, x, y + 1))
-        dma->drawPixel(ox + x, oy + y, halo);
+      if (nixieLit(d, x, y)) dma->drawPixel(ox + x, oy + y, core);
+      else if (nixieLit(d, x - 1, y) || nixieLit(d, x + 1, y) || nixieLit(d, x, y - 1) || nixieLit(d, x, y + 1))
+        dma->drawPixel(ox + x, oy + y, halo);  // the glow, over the glass
     }
 }
 
 void drawNixieClock(time_t now, int frame) {
   int d[4];
-  int sec = clockDigits(now, d);
+  clockDigits(now, d);
 #ifdef PIXELPRESSBOX_SIM
   float t = frame * 0.25f;
 #else
@@ -1360,25 +1368,12 @@ void drawNixieClock(time_t now, int frame) {
 #endif
   static const float PHASE[5] = {0.0f, 1.7f, 3.1f, 4.4f, 5.6f};
   begin();
-  const int X[4] = {1, 14, 38, 51};  // tubes 12 wide; the colon sits in the 12 px between the middle two
   for (int i = 0; i < 4; i++) {
     float glow = 0.75f + 0.25f * sinf(t * 1.3f + PHASE[i]) * sinf(t * 0.37f + PHASE[i] * 2);
-    bool blank = i == 0 && d[0] == 0 && CFG.twelveHour;  // no leading zero in 12-hour time
-    nixieTube(X[i], blank ? -1 : d[i], glow);
+    nixieTube(NIXIE_X[i], d[i], glow);  // a leading zero too: "09:42"
   }
-  // colon: two 2x2 neon dots with a glow ring, steady (a blinking colon was distracting on a desk)
-  (void)sec;
-  float cg = 0.75f + 0.25f * sinf(t * 1.1f + PHASE[4]);
-  uint16_t core = c565(NIXIE_CORE), halo = c565(mixRgb(0, NIXIE_GLOW, cg));
-  for (int k = 0; k < 2; k++) {
-    int cy = k ? 19 : 11;
-    for (int y = -1; y <= 2; y++)
-      for (int x = -1; x <= 2; x++) {
-        bool in = x >= 0 && x < 2 && y >= 0 && y < 2;
-        if (!in && (x == -1 || x == 2) && (y == -1 || y == 2)) continue;  // round the glow's corners
-        dma->drawPixel(31 + x, cy + y, in ? core : halo);
-      }
-  }
+  uint16_t dot = c565(mixRgb(0, NIXIE_CORE, 0.8f));
+  for (int k = 0; k < 2; k++) dma->fillRect(31, k ? 19 : 11, 2, 2, dot);  // the colon, in the gap
   end();
 }
 

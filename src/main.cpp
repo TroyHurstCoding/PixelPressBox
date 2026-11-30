@@ -2911,13 +2911,17 @@ static void runGames(int start) {
           sel = t - 10;
           break;
         }
-        if (t == 1 && millis() - menuOpened >= 400) break;
+        if (t == 1 && millis() - menuOpened >= 400) {
+          if (tilt && soundReady) soundPlaySfx(SFX_START);
+          break;
+        }
         if (tilt) {
           float r = readTilt(0, rotation).roll;
           if (fabsf(r) > 0.45f && millis() - lastMove > 450) {
             sel = (sel + (r > 0 ? 1 : G_COUNT - 1)) % G_COUNT;
             skipPortrait(r > 0 ? 1 : -1);
             lastMove = idle = millis();
+            if (soundReady) soundPlaySfx(SFX_TICK);
           }
         } else if (millis() - idle > 2500) {  // no accelerometer: the menu flips through, then demos one
           sel = (sel + 1) % G_COUNT;
@@ -2979,7 +2983,10 @@ static void runGames(int start) {
       }
       GameInput in = tilt ? readTilt(basePitch, rotation) : gameAutopilot(sel);
       in.tap = tilt ? t == 1 : in.tap;
-      if (!gameStep(sel, in)) break;
+      bool alive = gameStep(sel, in);
+      int fx = gameTakeSfx();  // the game's own sounds: only when someone is playing (not the demo autopilot)
+      if (tilt && soundReady && fx) soundPlaySfx(fx);
+      if (!alive) break;
       if (!tilt && millis() - started > 60000) break;  // demo mode: a minute each
       gameDraw(sel, frame++);
       next += 33;
@@ -3001,7 +3008,9 @@ static void runGames(int start) {
     bool nb = tilt && sc > best;
     if (nb) {
       gameSaveBest(sel, sc);
-      if (soundReady) soundPlay("win");
+      if (soundReady && CFG.gameSounds && !soundPlay("win")) soundPlaySfx(SFX_BEST);  // your own win.wav/.mp3 if the card has one
+    } else if (tilt && soundReady && !quit) {
+      soundPlaySfx(SFX_CRASH);  // game over (not when you quit)
     }
     t0 = millis();
     bool again = false;

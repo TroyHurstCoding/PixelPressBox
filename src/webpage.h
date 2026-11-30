@@ -178,6 +178,7 @@ const S=[
  ['stocks','Stocks','stk']]],
 ['Sound',[
  ['sound.enabled','Sound','sw'],['sound.volume','Volume','rng',0,21],
+ ['sound.games','Game sounds','swon',0,0,'Blips, bounces and crashes while you play'],
  ['mic.clap_control','Clap twice for the next screen','sw',0,0,'Uses the built-in microphones'],
  ['mic.sensitivity','Microphone sensitivity','sel',{low:'Low',medium:'Medium',high:'High',max:'Very high'}],
  ['mic.react','Screens react to loud sounds','swon',0,0,'The pet, robot eyes and aquarium fish jump at a bang or a shout'],

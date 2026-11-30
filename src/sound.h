@@ -6,6 +6,9 @@ bool soundBegin();                 // call after SD card is mounted
 void soundLoop();                  // call often (feeds the audio decoder)
 bool soundPlay(const String &name, const String &team = "");  // e.g. ("td", "LV")
 bool soundBusy();
+// a short synthesized game sound (games.h GameSfx). A more important sound playing isn't cut off by a lesser one,
+// and the same sound isn't restarted while it plays (the Lander's engine).
+bool soundPlaySfx(int sfx);
 void soundSetVolume(uint8_t v);    // 0-21
 
 // microphones (ES7210): a spectrum for the visualizer and a double-clap detector, only while asked for

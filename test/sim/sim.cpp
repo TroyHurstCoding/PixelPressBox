@@ -176,6 +176,9 @@ int main() {
   CFG.twelveHour = false;
   for (int f = 0; f < 3; f++) drawNixieClock(late, f);
   dump("41_nixie_clock");
+  CFG.twelveHour = true;
+  drawNixieClock(now, 1); dump("41b_nixie_clock_0942");  // 12-hour, morning: the leading zero shows
+  CFG.twelveHour = false;
   drawBigClock(late); dump("42_big_clock");
   CFG.twelveHour = true;
   drawWordClock(late); dump("43_word_clock");

@@ -422,6 +422,7 @@ struct Settings {
   bool soundOn = true;
   uint8_t volume = 15;                     // 0-21
   bool quietAtNight = true;
+  bool gameSounds = true;                  // the games' own blips and crashes (synthesized, no SD files needed)
 
   // yahoo (filled from config.json "yahoo" block)
   String yClientId, ySecret, yRefresh, yTeamKey, yRedirect = "oob";
