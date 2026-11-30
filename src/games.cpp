@@ -20,6 +20,12 @@ static inline void fill(int x, int y, int w, int h, uint32_t c) {
 static inline void txt(const String &s, int x, int y, uint32_t c, int size = 1) { gfxText(s, x, y, c, size); }
 static void txtC(const String &s, int y, uint32_t c, int size = 1) { txt(s, (gfxPanel()->width() - (int)s.length() * 6 * size + size) / 2, y, c, size); }
 static void txtR(const String &s, int y, uint32_t c) { txt(s, 64 - (int)s.length() * 6 + 1, y, c); }
+// centred text with a 1 px black edge, for scores drawn over a busy picture
+static void txtCEdge(const String &s, int y, uint32_t c) {
+  int x = (gfxPanel()->width() - (int)s.length() * 6 + 1) / 2;
+  for (int k = 0; k < 4; k++) txt(s, x + (k == 0) - (k == 1), y + (k == 2) - (k == 3), 0x000000);
+  txt(s, x, y, c);
+}
 static uint32_t mix(uint32_t a, uint32_t b, float t) {
   t = std::max(0.0f, std::min(1.0f, t));
   auto ch = [&](int sh) { return (uint32_t)(((a >> sh) & 255) * (1 - t) + ((b >> sh) & 255) * t) << sh; };
@@ -121,7 +127,7 @@ static void dodgerDraw(int frame) {
     float base = hy(sx) + 21 / tr->z;
     float h = std::max(5.0f, 15 / tr->z), w = std::max(4.0f, 9.0f / tr->z);
     int tw = std::max(1, (int)(w / 3));
-    uint32_t leaf = tr->kind == 0 ? 0x8DE471 : tr->kind == 1 ? 0x62D6A0 : 0xC6E973;
+    uint32_t leaf = tr->kind == 0 ? 0x5CB04A : tr->kind == 1 ? 0x4AA88A : 0x9CC060;  // muted: LED green glares
     fill((int)(sx - tw / 2.0f), (int)(base - h * 0.35f), tw, (int)(h * 0.35f) + 1, 0xBA8E67);
     for (int k = 0; k < (int)(h * 0.75f); k++) {  // a pine: widest at the bottom of the leaves
       float ww = w * (k + 1) / (h * 0.75f);
@@ -184,34 +190,35 @@ static bool birdStep(const GameInput &in) {
 }
 static void birdDraw(int frame) {
   gfxBegin();
-  // a deep sky (a full bright-blue panel drowned out the bird and pipes on the LEDs)
-  for (int y = 0; y < 30; y++) fill(0, y, 64, 1, mix(0x0C2A5C, 0x3C7EC0, y / 30.0f));
+  // a deep sky (a full bright-blue panel drowned out the bird and pipes on the LEDs). The pipes are a muted
+  // green: green is the LEDs' brightest channel, and bright green pipes took over the screen.
+  for (int y = 0; y < 30; y++) fill(0, y, 64, 1, mix(0x081E44, 0x2A5E98, y / 30.0f));
   for (int k = 0; k < 3; k++) {  // slow clouds
     int cx = (int)(((k * 29 + 70) - frame * 0.25f * (k + 1) / 2)) % 90;
     if (cx < 0) cx += 90;
     cx -= 12;
     int cy = 11 + k * 6;  // below the score
-    fill(cx, cy, 9, 2, 0x6F98C8), fill(cx + 2, cy - 1, 5, 1, 0x6F98C8);
+    fill(cx, cy, 9, 2, 0x5A82B4), fill(cx + 2, cy - 1, 5, 1, 0x5A82B4);
   }
   int gs = (int)(frame * bdSpeed) % 4;
-  for (int x = 0; x < 64; x++) px(x, 30, ((x + gs) / 2) % 2 ? 0x6BCB3A : 0x4AA02A), px(x, 31, 0x8A6A3A);
+  for (int x = 0; x < 64; x++) px(x, 30, ((x + gs) / 2) % 2 ? 0x3E8A2E : 0x2F6A25), px(x, 31, 0x5A4426);
   for (auto &p : pipes) {
     int x = (int)p.x;
     for (int i = 0; i < 5; i++) {
-      uint32_t c = i == 0 ? 0x9CF07A : i == 1 ? 0x5ED83E : i == 4 ? 0x1E7A22 : 0x36B030;
+      uint32_t c = i == 0 ? 0x5AA060 : i == 1 ? 0x4C9A50 : i == 4 ? 0x1C4422 : 0x3F8A47;
       fill(x + i, 0, 1, p.gap - 7, c);
       fill(x + i, p.gap + 7, 1, 30 - (p.gap + 7), c);
     }
-    fill(x - 1, p.gap - 7, 7, 1, 0x7CE85A);  // lips
-    fill(x - 1, p.gap + 6, 7, 1, 0x7CE85A);
-    px(x + 5, p.gap - 7, 0x1E7A22), px(x + 5, p.gap + 6, 0x1E7A22);
+    fill(x - 1, p.gap - 7, 7, 1, 0x5AA060);  // lips
+    fill(x - 1, p.gap + 6, 7, 1, 0x5AA060);
+    px(x + 5, p.gap - 7, 0x1C4422), px(x + 5, p.gap + 6, 0x1C4422);
   }
   int by = (int)lroundf(bdY);
   fill(13, by - 1, 4, 3, 0xFFD23F);
   px(16, by - 1, 0x000000);
   px(17, by, 0xFF7A00);
   px(13 + ((frame / 3) % 2), by + ((frame / 3) % 2 ? 1 : -1), 0xF0F0F0);  // flapping wing
-  txtC(String(score), 1, 0xFFFFFF);
+  txtCEdge(String(score), 1, 0xFFFFFF);
   gfxEnd();
 }
 static GameInput birdAuto() {
@@ -550,7 +557,7 @@ static void racerDraw(int frame) {
     float d = rcDist + (32 - y);  // the top of the screen is further down the road
     int c = (int)lroundf(roadCenter(d));
     bool stripe = ((int)(d / 3)) & 1;
-    fill(0, y, 64, 1, stripe ? 0x14501C : 0x1C6424);
+    fill(0, y, 64, 1, stripe ? 0x1A3A1C : 0x224624);  // dull grass: bright green verges outshone the road
     fill(c - 14, y, 28, 1, stripe ? 0x3A3A42 : 0x44444C);
     px(c - 14, y, stripe ? 0xFF2020 : 0xFFFFFF);  // kerbs
     px(c + 13, y, stripe ? 0xFF2020 : 0xFFFFFF);
@@ -705,7 +712,7 @@ static GameInput pongAuto() {
 // =============================================================== Simon: repeat the colours; tilt picks, tap presses
 static uint8_t smSeq[64];
 static int smLen = 0, smPos = 0, smPhase = 0, smTimer = 0, smLit = -1, smCursor = 0, smFlash = 0;
-static const uint32_t SM_COL[4] = {0xFF2D2D, 0x2DFF5A, 0x2D7DFF, 0xFFD02D};
+static const uint32_t SM_COL[4] = {0xFF2D2D, 0x38D070, 0x2D7DFF, 0xFFD02D};  // green toned down to match the others on the LEDs
 static void simonNext() {
   smSeq[smLen++] = rnd() % 4;
   smPos = 0;
@@ -1277,8 +1284,8 @@ GameInput gameAutopilot(int id) {
 
 // =============================================================== menu / ready / game over
 // each game's colour, for the menu and its ready screen
-static const uint32_t GAME_COL[G_COUNT] = {0x7CE85A, 0xFFD23F, 0x9A6CFF, 0xFF5A5A, 0xFF9500, 0xFF3D00,
-                                           0x40C4FF, 0x30B0FF, 0x2DFF5A, 0xFFC830, 0x30FF70, 0xFF3CAC};
+static const uint32_t GAME_COL[G_COUNT] = {0x6CCB5A, 0xFFD23F, 0x9A6CFF, 0xFF5A5A, 0xFF9500, 0xFF3D00,
+                                           0x40C4FF, 0x30B0FF, 0x38D070, 0xFFC830, 0x30C8A0, 0xFF3CAC};
 void drawGameMenu(int sel, int best, int frame) {
   gfxBegin();
   uint32_t acc = GAME_COL[sel % G_COUNT];

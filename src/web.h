@@ -9,6 +9,7 @@ void webBegin();
 void webLoop();
 // set by the web page, consumed by the main loop
 extern volatile bool webWantsRestart;
+extern volatile bool webSettingsApplied;
 extern String webTestSound;  // e.g. "td" or "LV_td"
 extern volatile bool webNext;       // "Next" button on the phone page
 extern volatile bool webToggleFav;  // "Favorites only" button

@@ -54,6 +54,18 @@ int priorityOf(const Game &g, time_t now);
 std::vector<Card> buildCards(const std::vector<Game> &games, time_t now, const std::vector<Card> &extra);
 std::vector<Card> makePlaylist(const std::vector<Card> &cards);
 
+// ---- curation: which screens fit this moment, and how often
+// The rule for one screen: built-in default (playlist.cpp) with the config.json "rotation" override on top.
+Settings::RotRule rotationRule(const String &key);
+// how many times the screen goes into this round (0 = not now): its weight, if the hour, month and work-hours
+// limits allow it now
+int rotationWeight(const String &key, time_t now);
+// Apply the rules to the card list. favLive: a favourite is playing (filler screens step aside so the game comes
+// round more often). meetingSoon: a meeting starts within 10 minutes (no games or fun screens then).
+std::vector<Card> curateCards(const std::vector<Card> &cards, time_t now, bool favLive, bool meetingSoon);
+// screens that are just filler (ambient animations, fun screens): first to go when something matters
+bool isFillerCard(const Card &c);
+
 // "clock:3" -> "clock" so a pinned clock survives playlist rebuilds
 String pinKeyOf(const Card &c);
 // human label for the phone page: "Clock", "LV @ KC", "AFC WEST standings"...

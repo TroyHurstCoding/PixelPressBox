@@ -5,6 +5,7 @@
 #include "holidays.h"
 #include "render3.h"  // text3: the 3x5 font
 #include "desk.h"
+#include "palette.h"
 #include "tronbyt_assets.h"  // nixel tubes + big clock digits (tronbyt/apps, Apache-2.0)
 #include <cmath>
 #include <cstring>
@@ -12,7 +13,55 @@
 #include <glcdfont.c>  // the panel font's glyphs, to cut the hidden word out of the rain
 #endif
 
-static MatrixPanel_I2S_DMA *dma = nullptr;
+// The panel, plus a copy of everything drawn on it (logical, upright coordinates): the phone page's live mirror
+// (/frame) and the "before" picture for transitions. Every draw call of the library is virtual, so overriding
+// these covers text, lines and fills too.
+#ifdef PIXELPRESSBOX_SIM
+typedef uint32_t PanelColor;  // the sim's stand-in takes 32-bit (it stores RGB565 values all the same)
+typedef int PanelCoord;
+#else
+typedef uint16_t PanelColor;
+typedef int16_t PanelCoord;
+#endif
+static uint16_t shadow[64 * 32];     // being drawn
+static uint16_t lastFrame[64 * 32];  // last frame shown (flipped)
+static int lastW = 64, lastH = 32;
+static uint32_t frameNo = 0;
+class MirroredPanel : public MatrixPanel_I2S_DMA {
+ public:
+  using MatrixPanel_I2S_DMA::MatrixPanel_I2S_DMA;
+  bool mirror = true;  // off while a transition paints blended pixels straight to the panel
+  inline void keep(int x, int y, uint16_t c) {
+    int w = width(), h = height();
+    if (mirror && x >= 0 && y >= 0 && x < w && y < h) shadow[y * w + x] = c;
+  }
+  void drawPixel(PanelCoord x, PanelCoord y, PanelColor c) override {
+    keep(x, y, (uint16_t)c);
+    MatrixPanel_I2S_DMA::drawPixel(x, y, c);
+  }
+  void fillRect(PanelCoord x, PanelCoord y, PanelCoord w, PanelCoord h, PanelColor c) override {
+    if (mirror)
+      for (int j = std::max<int>(0, y); j < std::min<int>(height(), y + h); j++)
+        for (int i = std::max<int>(0, x); i < std::min<int>(width(), x + w); i++) shadow[j * width() + i] = (uint16_t)c;
+    MatrixPanel_I2S_DMA::fillRect(x, y, w, h, c);
+  }
+  void fillScreen(PanelColor c) override {
+    if (mirror)
+      for (auto &p : shadow) p = (uint16_t)c;
+    MatrixPanel_I2S_DMA::fillScreen(c);
+  }
+#ifndef PIXELPRESSBOX_SIM
+  void drawFastHLine(int16_t x, int16_t y, int16_t w, uint16_t c) override {
+    for (int i = 0; i < w; i++) keep(x + i, y, c);
+    MatrixPanel_I2S_DMA::drawFastHLine(x, y, w, c);
+  }
+  void drawFastVLine(int16_t x, int16_t y, int16_t h, uint16_t c) override {
+    for (int j = 0; j < h; j++) keep(x, y + j, c);
+    MatrixPanel_I2S_DMA::drawFastVLine(x, y, h, c);
+  }
+#endif
+};
+static MirroredPanel *dma = nullptr;
 #ifdef PIXELPRESSBOX_SIM
 MatrixPanel_I2S_DMA *simPanel() { return dma; }
 #endif
@@ -20,10 +69,14 @@ static const int W = 64, H = 32;
 // rows for the 6x8 built-in font
 static const int ROW_Y[3] = {2, 12, 23};
 
-static const uint32_t WHITE = 0xFFFFFF, GREY = 0x707070, YELLOW = 0xFFC000, RED = 0xFF2020,
-                      GREEN = 0x20FF40, DARK = 0x202020;
+static const uint32_t WHITE = pal::TXT_HI, GREY = pal::TXT_LO, YELLOW = 0xFFC000, RED = pal::RED,
+                      GREEN = pal::GREEN, DARK = pal::DIM;
 
-static uint16_t c565(uint32_t c) { return dma->color565((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+// every colour goes through ledTone (palette.h): night warmth + the panel's visibility floor
+static uint16_t c565(uint32_t c) {
+  c = ledTone(c);
+  return dma->color565((c >> 16) & 255, (c >> 8) & 255, c & 255);
+}
 
 int luminance(uint32_t c) { return (((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10; }
 
@@ -58,7 +111,7 @@ bool displayBegin() {
   cfg.driver = driverFromName(CFG.panelDriver);
   cfg.clkphase = CFG.clkPhase;
   cfg.double_buff = true;  // draw off-screen, then flip -> no flicker
-  dma = new MatrixPanel_I2S_DMA(cfg);
+  dma = new MirroredPanel(cfg);
   if (!dma->begin()) return false;
   dma->setBrightness8(CFG.brightness);
   dma->setTextWrap(false);
@@ -71,8 +124,83 @@ void displaySetBrightness(uint8_t b) {
   if (dma) dma->setBrightness8(b);
 }
 
-static void begin() { dma->clearScreen(); }
-static void end() { dma->flipDMABuffer(); }  // waits for the panel to finish its current refresh (~21 ms)
+// ---- transitions: the first frame of a new card blends in from the last one (fade, or a push from the right);
+// a minute change on the clock rolls the time up. Run inside end(), so every screen gets them for free.
+static int transKind = 0;      // 0 none, 1 fade, 2 slide, 3 roll (rows transY0..transY1)
+static int transY0 = 0, transY1 = 32;
+static uint16_t transFrom[64 * 32];
+static int transW = 64, transH = 32;
+void displayTransitionNext(int kind, int y0, int y1) {
+  if (!dma || !kind) return;
+  memcpy(transFrom, lastFrame, sizeof transFrom);
+  transW = lastW, transH = lastH;
+  transKind = kind, transY0 = y0, transY1 = y1;
+}
+static uint16_t blend565(uint16_t a, uint16_t b, int t /*0..16*/) {
+  int r = (((a >> 11) & 31) * (16 - t) + ((b >> 11) & 31) * t) / 16;
+  int g = (((a >> 5) & 63) * (16 - t) + ((b >> 5) & 63) * t) / 16;
+  int bl = ((a & 31) * (16 - t) + (b & 31) * t) / 16;
+  return (uint16_t)((r << 11) | (g << 5) | bl);
+}
+static void runTransition() {
+  int kind = transKind;
+  transKind = 0;
+  int w = dma->width(), h = dma->height();
+  if (w != transW || h != transH) return;  // turned on its side meanwhile: just cut
+  const int STEPS = kind == 3 ? 5 : 6;
+  dma->mirror = false;
+  for (int s = 1; s <= STEPS; s++) {
+    dma->clearScreen();
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) {
+        uint16_t c;
+        if (kind == 1) {
+          c = blend565(transFrom[y * w + x], shadow[y * w + x], s * 16 / (STEPS + 1));
+        } else if (kind == 2) {  // push: the new picture comes in from the right
+          int off = w * s / (STEPS + 1), sx = x + off;
+          c = sx < w ? transFrom[y * w + sx] : shadow[y * w + sx - w];
+        } else {  // roll: inside the band the old rows move up and the new ones follow from below
+          if (y < transY0 || y >= transY1) c = shadow[y * w + x];
+          else {
+            int band = transY1 - transY0, off = band * s / (STEPS + 1), sy = y + off;
+            c = sy < transY1 ? transFrom[sy * w + x] : shadow[(sy - band) * w + x];
+          }
+        }
+        if (c) dma->MatrixPanel_I2S_DMA::drawPixel(x, y, c);
+      }
+    dma->flipDMABuffer();
+#ifndef PIXELPRESSBOX_SIM
+    delay(kind == 3 ? 25 : 18);
+#endif
+  }
+  dma->mirror = true;
+  // the real frame, into the buffer that's about to be shown
+  dma->clearScreen();
+  dma->mirror = false;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++)
+      if (shadow[y * w + x]) dma->MatrixPanel_I2S_DMA::drawPixel(x, y, shadow[y * w + x]);
+  dma->mirror = true;
+}
+
+static void begin() {
+  dma->clearScreen();
+  memset(shadow, 0, sizeof shadow);
+}
+static void end() {
+  if (transKind) runTransition();
+  dma->flipDMABuffer();  // waits for the panel to finish its current refresh (~21 ms)
+  memcpy(lastFrame, shadow, sizeof lastFrame);
+  lastW = dma->width(), lastH = dma->height();
+  frameNo++;
+}
+
+bool displayFrame(uint16_t *out, int &w, int &h, uint32_t &no) {
+  if (!dma) return false;
+  memcpy(out, lastFrame, sizeof lastFrame);
+  w = lastW, h = lastH, no = frameNo;
+  return true;
+}
 
 // every string goes through foldAscii: the panel font has no curly quotes, dashes or accents
 static void textFolded(const String &s, int x, int y, uint32_t color, int size) {
@@ -99,6 +227,21 @@ static void textCenter(const String &s, int y, uint32_t color, int size = 1) {
 }
 
 static void rect(int x, int y, int w, int h, uint32_t color) { dma->fillRect(x, y, w, h, c565(color)); }
+
+// One line of text in maxW pixels: the regular 5x7 font if it fits, else the 3x5 font (16 letters in 64 px), and
+// only then cut short. align 0: x is the left edge, 1: x is the centre, 2: x is the right edge. y is the top of
+// a regular line (the 3x5 font is centred in it). Returns the width drawn.
+static int fitText(const String &s0, int x, int y, int maxW, uint32_t color, int align = 0) {
+  String s = foldAscii(s0);
+  bool small = textWidth(s) > maxW;
+  if (small)
+    while (s.length() > 1 && text3Width(s) > maxW) s.remove(s.length() - 1);
+  int w = small ? text3Width(s) : textWidth(s);
+  int x0 = align == 1 ? x - w / 2 : align == 2 ? x - w + 1 : x;
+  if (small) text3(s, x0, y + 1, color);
+  else textFolded(s, x0, y, color, 1);
+  return w;
+}
 
 // ---- shared with render2.cpp (batch 3 screens). Rotation: 0 landscape, 1/3 portrait, 2 upside down.
 MatrixPanel_I2S_DMA *gfxPanel() { return dma; }
@@ -161,8 +304,8 @@ String statusText(const Game &g, time_t now) {
 // ---------------------------------------------------------------- screens
 void drawMessage(const String &l1, const String &l2, uint32_t color) {
   begin();
-  textCenter(l1.substring(0, 10), 6, color);
-  if (l2.length()) textCenter(l2.substring(0, 10), 18, GREY);
+  fitText(l1, W / 2, 6, W, color, 1);
+  if (l2.length()) fitText(l2, W / 2, 18, W, GREY, 1);
   end();
 }
 
@@ -174,7 +317,7 @@ void drawTapMenu(int sel, const char *const *items, int n) {
 
 void drawPickMenu(const String &title, const String &label, int idx, int n, int x) {
   begin();
-  text(title.substring(0, 10), 0, 0, YELLOW);
+  fitText(title, 0, 0, W, YELLOW);
   text(label, x, 12, WHITE);
   text("<", 0, 24, GREY);
   textRight(">", W - 1, 24, GREY);
@@ -226,7 +369,7 @@ void drawClock(time_t now, const String &sub, uint32_t subColor) {
     line = String(DAYS[t.tm_wday]) + " " + String(t.tm_mon + 1) + "/" + String(t.tm_mday);
     subColor = GREY;
   }
-  textCenter(line.substring(0, 10), 22, subColor);
+  fitText(line, W / 2, 22, W, subColor, 1);
   end();
 }
 
@@ -254,13 +397,13 @@ void drawCelebrateFrame(const String &abbr, const String &txt, uint32_t bg, uint
   begin();
   rect(0, 0, W, H, bg);
   textCenter(abbr, 4, fg);
-  textCenter(txt.substring(0, 10), 19, fg);
+  fitText(txt, W / 2, 19, W, fg, 1);
   end();
 }
 
 void drawScrollFrame(const String &title, uint32_t titleColor, const String &txt, int x) {
   begin();
-  text(title.substring(0, 10), 0, ROW_Y[0], titleColor);
+  fitText(title, 0, ROW_Y[0], W, titleColor);
   text(txt, x, 16, WHITE);
   end();
 }
@@ -309,27 +452,49 @@ static String hhmm(time_t now) {
   return b;
 }
 
-void drawClockFace(time_t now, const Weather &w, const String &left, uint32_t leftColor, bool busy, uint32_t dateColor) {
+void drawClockFace(time_t now, const Weather &w, const String &left, uint32_t leftColor, bool busy, uint32_t dateColor,
+                   bool quiet) {
   struct tm t;
   localtime_r(&now, &t);
   begin();
   if (busy && CFG.busyLight) frame(RED);
-  textCenter(hhmm(now), 2, WHITE, 2);
+  String hm = hhmm(now);
+  int tw = (int)hm.length() * 12 - 2, tx0 = (W - tw) / 2;
+  if (quiet) {  // night hours: just the time, centred, nothing else asking for attention
+    textCenter(hm, 8, WHITE, 2);
+    end();
+    return;
+  }
+  textCenter(hm, 2, WHITE, 2);
+  if (CFG.twelveHour && W - (tx0 + tw) >= 6)  // A/P in the small font, when there's room beside "9:42"
+    text3(t.tm_hour < 12 ? "A" : "P", tx0 + tw + 2, 3, GREY);
   String l = left;
   if (!l.length()) {
     static const char *DAYS[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
     l = String(DAYS[t.tm_wday]) + " " + String(t.tm_mday);
     leftColor = dateColor;
   }
-  l = l.substring(0, 7);
-  text(l, 2, 22, leftColor);
+  l = foldAscii(l);
+  int right = W - 2;  // where the left text has to end
+  int tx = W;
   if (w.ok) {
     String temp = String(w.temp);
-    int tx = 60 - textWidth(temp);  // degree mark sits at x 60-61
-    text(temp, tx, 22, WHITE);
-    dma->drawRect(60, 22, 2, 2, c565(WHITE));
+    tx = 60 - textWidth(temp);  // degree mark sits at x 60-61
+    uint32_t tc = tempColor(w.temp, CFG.fahrenheit);
+    text(temp, tx, 22, tc);
+    dma->drawRect(60, 22, 2, 2, c565(tc));
+    right = tx - 3;
+  }
+  // the line: the regular font if it fits, else the 3x5 font (no more cutting words at 7 letters)
+  bool small = textWidth(l) > right - 2;
+  if (small)
+    while (l.length() > 1 && text3Width(l) > right - 2) l.remove(l.length() - 1);
+  int lw = small ? text3Width(l) : textWidth(l);
+  if (small) text3(l, 2, 23, leftColor);
+  else text(l, 2, 22, leftColor);
+  if (w.ok) {
     WxKind k = wxKind(w.code);
-    if (2 + textWidth(l) + 2 <= tx - 9)  // icon only when it doesn't crowd the left text
+    if (2 + lw + 2 <= tx - 9)  // icon only when it doesn't crowd the left text
       icon(k == WX_CLEAR && !w.day ? 7 : (int)k, tx - 9, 22);
   }
   end();
@@ -337,20 +502,20 @@ void drawClockFace(time_t now, const Weather &w, const String &left, uint32_t le
 
 void drawMeeting(const Card &c, int x, bool busy) {
   begin();
-  text(c.title.substring(0, 10), 2, 2, c.color);
+  fitText(c.title, 2, 2, W - 4, c.color);
   text(c.text, x, 12, WHITE);
   rect(0, 0, 2, 32, 0);  // keep the scroll inside the frame
   rect(62, 0, 2, 32, 0);
   String span = clockText(c.when) + " " + durationText(c.until - c.when);  // "10:00A 30M"
-  text(span.substring(0, 10), 2, 22, GREY);
+  fitText(span, 2, 22, W - 4, GREY);
   if (busy && CFG.busyLight) frame(RED);
   end();
 }
 
 void drawTodo(const Card &c, int item, int x) {
   begin();
-  text(c.title.substring(0, 7), 0, 2, c.color);
   String pos = String(item + 1) + "/" + String((int)c.items.size());
+  fitText(c.title, 0, 2, W - textWidth(pos) - 3, c.color);
   textRight(pos, W - 1, 2, GREY);
   if (item < (int)c.items.size()) text(c.items[item], x, 14, WHITE);
   rect(0, 25, W, 1, DARK);
@@ -391,7 +556,7 @@ void drawMusic(const NowPlaying &np, uint32_t progressMs, int x) {
   text(np.title, x, 2, WHITE);
   rect(0, 0, 8, 11, 0);
   note(0, 2, 0x1ED760);
-  text(np.artist.substring(0, 10), 2, 14, GREY);
+  fitText(np.artist, 2, 14, W - 4, GREY);
   rect(2, 27, 60, 2, DARK);
   if (np.durationMs) rect(2, 27, (int)(60ULL * std::min(progressMs, np.durationMs) / np.durationMs), 2, 0x1ED760);
   end();
@@ -494,7 +659,7 @@ void drawFootball(const Game &g, time_t now, bool altPhase, int playX) {
     s = compactDown(g.down, g.spot);
     color = g.redzone ? RED : YELLOW;
   }
-  textCenter(s.substring(0, 10), 25, color);
+  fitText(s, W / 2, 25, W - 6, color, 1);
   if (g.state == 'i' && g.redzone) {  // red zone: red corners
     rect(0, 24, 3, 1, RED); rect(0, 24, 1, 8, RED);
     rect(61, 24, 3, 1, RED); rect(63, 24, 1, 8, RED);
@@ -1137,9 +1302,10 @@ void displayBlit565(const uint16_t *px) {
   end();
 }
 
-// ---------------------------------------------------------------- nixel clock (after "Nixel Clock" by saltedlolly)
-// Photographed nixie tubes, 15x15 each, 4 tubes + a 4px separator = 64 px. Each tube breathes on its own slow
-// wave (dims up to 20/255 like the original). Artwork: tronbyt/apps, Apache-2.0 (src/tronbyt_assets.h, NOTICE).
+// ---------------------------------------------------------------- nixie clock
+// Drawn, not photographed: four full-height tubes with 10x20 numerals (2 px strokes) so the time reads across a
+// room. The numeral's core is steady; only its glow breathes, each tube on its own slow wave (like the original
+// "Nixel Clock" by saltedlolly). No ghost cathodes or glass outline: on the LEDs they only cluttered the digits.
 static int clockDigits(time_t now, int d[4]) {
   struct tm t;
   localtime_r(&now, &t);
@@ -1148,45 +1314,71 @@ static int clockDigits(time_t now, int d[4]) {
   return t.tm_sec;
 }
 
-static uint16_t dim565(uint16_t c, int amount) {  // black overlay with alpha `amount` (0..255)
-  if (!amount) return c;
-  int k = 255 - amount;
-  int r = ((c >> 11) & 0x1F) * k / 255, g = ((c >> 5) & 0x3F) * k / 255, b = (c & 0x1F) * k / 255;
-  return (uint16_t)((r << 11) | (g << 5) | b);
+static const char *const NIXIE_GLYPHS[10][10] = {  // 5x10, doubled to 10x20 when drawn
+    {".###.", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."},
+    {"..#..", ".##..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."},
+    {".###.", "#...#", "....#", "....#", "...#.", "..#..", ".#...", "#....", "#....", "#####"},
+    {".###.", "#...#", "....#", "....#", "..##.", "....#", "....#", "....#", "#...#", ".###."},
+    {"...#.", "..##.", ".#.#.", "#..#.", "#..#.", "#####", "...#.", "...#.", "...#.", "...#."},
+    {"#####", "#....", "#....", "####.", "....#", "....#", "....#", "....#", "#...#", ".###."},
+    {"..##.", ".#...", "#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#", ".###."},
+    {"#####", "....#", "....#", "...#.", "...#.", "..#..", "..#..", "..#..", "..#..", "..#.."},
+    {".###.", "#...#", "#...#", "#...#", ".###.", "#...#", "#...#", "#...#", "#...#", ".###."},
+    {".###.", "#...#", "#...#", "#...#", "#...#", ".####", "....#", "....#", "...#.", ".##.."},
+};
+static const uint32_t NIXIE_CORE = 0xFF8A2A, NIXIE_GLOW = 0x7A2000;
+
+// 1 where digit `d` lights the 10x20 cell (x, y); -1 (no digit) is never lit
+static bool nixieLit(int d, int x, int y) {
+  if (d < 0 || x < 0 || x >= 10 || y < 0 || y >= 20) return false;
+  return NIXIE_GLYPHS[d][y / 2][x / 2] == '#';
 }
-static void blit565(const uint16_t *px, int x0, int y0, int w, int h, int amount) {
-  for (int y = 0; y < h; y++)
-    for (int x = 0; x < w; x++) {
-      uint16_t c = px[y * w + x];
-      if (c) dma->drawPixel(x0 + x, y0 + y, dim565(c, amount));
+
+// one tube: numeral at x0+1, y 6 (10x20), glow ring around it; glow 0..1
+static void nixieTube(int x0, int d, float glow) {
+  uint16_t core = c565(NIXIE_CORE), halo = c565(mixRgb(0, NIXIE_GLOW, glow));
+  const int ox = x0 + 1, oy = 6;
+  for (int y = -1; y <= 20; y++)
+    for (int x = -1; x <= 10; x++) {
+      if (nixieLit(d, x, y)) {
+        dma->drawPixel(ox + x, oy + y, core);
+        continue;
+      }
+      // the glow: a lit pixel directly beside, above or below (diagonals made the strokes blobby)
+      if (nixieLit(d, x - 1, y) || nixieLit(d, x + 1, y) || nixieLit(d, x, y - 1) || nixieLit(d, x, y + 1))
+        dma->drawPixel(ox + x, oy + y, halo);
     }
 }
 
 void drawNixieClock(time_t now, int frame) {
-  static const float WAVES[5][2][2] = {{{1, 0.00f}, {2, 0.40f}}, {{1, 0.55f}, {2, 0.10f}}, {{1, 0.30f}, {2, 0.75f}},
-                                       {{1, 0.85f}, {2, 0.20f}}, {{1, 0.65f}, {2, 0.50f}}};
   int d[4];
-  clockDigits(now, d);
+  int sec = clockDigits(now, d);
 #ifdef PIXELPRESSBOX_SIM
-  int f = frame % 16;
+  float t = frame * 0.25f;
 #else
-  int f = (millis() / 250) % 16;
-#endif  // the original's 16-frame, 250 ms glow loop
-  int dims[5];
-  for (int i = 0; i < 5; i++) {
-    float lv = 0;
-    for (int k = 0; k < 2; k++) lv += sinf(2 * (float)M_PI * (WAVES[i][k][0] * f / 16.0f + WAVES[i][k][1]));
-    lv = (lv / 2 + 1) / 2;
-    dims[i] = (int)(lv * 20 / 4 + 0.5f) * 4;
-  }
+  float t = millis() / 1000.0f;
+#endif
+  static const float PHASE[5] = {0.0f, 1.7f, 3.1f, 4.4f, 5.6f};
   begin();
-  const int X[5] = {0, 15, 30, 34, 49}, Y = 8;  // row is centred: (32 - 15) / 2
+  const int X[4] = {1, 14, 38, 51};  // tubes 12 wide; the colon sits in the 12 px between the middle two
   for (int i = 0; i < 4; i++) {
-    if (i == 0 && d[0] == 0 && CFG.twelveHour) continue;  // no leading zero in 12-hour time
-    int xi = i < 2 ? X[i] : X[i + 1];
-    blit565(NIXEL_DIGITS + d[i] * 225, xi, Y, 15, 15, dims[i]);
+    float glow = 0.75f + 0.25f * sinf(t * 1.3f + PHASE[i]) * sinf(t * 0.37f + PHASE[i] * 2);
+    bool blank = i == 0 && d[0] == 0 && CFG.twelveHour;  // no leading zero in 12-hour time
+    nixieTube(X[i], blank ? -1 : d[i], glow);
   }
-  blit565(NIXEL_SEP, X[2], Y, 4, 15, dims[4]);
+  // colon: two 2x2 neon dots with a glow ring, steady (a blinking colon was distracting on a desk)
+  (void)sec;
+  float cg = 0.75f + 0.25f * sinf(t * 1.1f + PHASE[4]);
+  uint16_t core = c565(NIXIE_CORE), halo = c565(mixRgb(0, NIXIE_GLOW, cg));
+  for (int k = 0; k < 2; k++) {
+    int cy = k ? 19 : 11;
+    for (int y = -1; y <= 2; y++)
+      for (int x = -1; x <= 2; x++) {
+        bool in = x >= 0 && x < 2 && y >= 0 && y < 2;
+        if (!in && (x == -1 || x == 2) && (y == -1 || y == 2)) continue;  // round the glow's corners
+        dma->drawPixel(31 + x, cy + y, in ? core : halo);
+      }
+  }
   end();
 }
 

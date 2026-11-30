@@ -1,5 +1,6 @@
 // model.h - shared data types and settings.
 #pragma once
+#include <map>
 #include <Arduino.h>
 #include <vector>
 
@@ -270,6 +271,10 @@ struct NowPlaying {
   uint32_t fetchedAt = 0;  // millis() when fetched, to animate the progress bar
 };
 
+// every screen on/off switch, for applying a saved settings file without a restart (settings.cpp). Add new
+// cardXxx switches here too, or they only take effect after a restart.
+#define PPB_CARD_FLAGS(X) X(cardSunMoon) X(cardProgress) X(cardWeather) X(cardStandings) X(cardHistory) X(cardWord) X(cardJoke) X(cardTetris) X(cardRain) X(cardFire) X(cardBounce) X(cardSnake) X(cardBreakout) X(cardImages) X(cardNixie) X(cardBigClock) X(cardWordClock) X(cardAquarium) X(cardPendulum) X(cardCradle) X(cardWater) X(cardBeer) X(cardPClock) X(cardHourglass) X(cardLava) X(cardTrivia) X(cardFacts) X(cardBillboard) X(cardFlyW) X(cardIss) X(cardPlanets) X(cardNationalDay) X(cardSurf) X(cardHackerNews) X(cardBinary) X(cardSunArc) X(cardCity) X(cardWorld) X(cardSand) X(cardWinProb) X(cardGolf) X(cardNextGame) X(cardHighlights) X(cardVisualizer) X(cardLife) X(cardFlights) X(cardFpts) X(cardNoise) X(cardYahooMatchup) X(cardYahooScores) X(cardYahooStandings) X(cardFlap) X(cardDials) X(cardTerminal) X(cardSlots) X(cardWeeks) X(cardEyes) X(cardEightBall) X(cardParty) X(cardMaze) X(cardPet) X(cardLaunch) X(cardPlayoff) X(cardWaits) X(cardStocks) X(cardNews) X(cardLastPlay) X(cardDrive) X(cardLotto) X(cardPickem)
+
 struct Settings {
   // ---- desk clock
   int clockDwell = 20;                     // seconds the clock stays up between other cards
@@ -391,8 +396,21 @@ struct Settings {
   String tz = "PST8PDT,M3.2.0,M11.1.0";  // POSIX TZ string (Pacific, with DST)
   bool twelveHour = true;
   uint8_t brightness = 160;                // 0-255
-  int nightStart = 23, nightEnd = 7;
+  // per-screen rotation overrides from config.json "rotation": {"fire": {"weight": 2, "from": 17, "to": 23,
+  // "months": [11, 12, 1, 2], "at_work": true}}. Missing fields keep the screen's built-in default (playlist.cpp).
+  struct RotRule {
+    int weight = -1;          // 0 = never, 1 = normal, 2-3 = more often
+    int from = -1, to = -1;   // local hours it may show (to < from wraps past midnight); -1 = any
+    uint16_t months = 0;      // bit (m-1) for months it may show; 0 = any
+    int atWork = -1;          // 0 = not on weekdays 9-5, 1 = any time
+  };
+  std::map<String, RotRule> rotation;
+  int nightStart = 23, nightEnd = 7;      // night.mode "hours": dim from start to end (local hours)
   uint8_t nightBrightness = 25;
+  String nightMode = "sun";               // "sun": dim after sunset, back up at sunrise (needs weather lat/lon) | "hours"
+  int nightOffsetMin = 30;                // sun mode: fully dim this long after sunset, back up this long before sunrise
+  bool nightWarm = true;                  // at night, shift colours warm (less blue) as well as dimming
+  String transitions = "fade";            // between screens: fade | slide | off (the clock's minute also rolls)
 
   // panel
   String panelDriver = "SHIFTREG";         // SHIFTREG | FM6126A | ICN2038S | FM6124 | MBI5124

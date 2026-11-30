@@ -17,6 +17,7 @@
 #include "board.h"
 #include <map>
 #include "desk.h"
+#include "palette.h"
 #include "feeds.h"
 #include "images.h"
 #include "autoupdate.h"
@@ -52,6 +53,8 @@ static std::map<String, std::vector<Game>> games;
 static std::map<String, uint32_t> nextFetch;  // millis()
 static ScoreWatch watch;
 static Rotator rot;
+static std::vector<Card> fullCards;  // every enabled card before curation: the phone's list, Jump to, pinning
+static String forceKey;              // a card asked for (jump / pin) that curation would hold back right now
 static std::vector<Card> fantasyCards;
 static YahooData yahoo;  // Yahoo Fantasy league (netTask writes under the lock)
 static uint32_t nextFantasy = 0, nextYahoo = 0;
@@ -149,7 +152,11 @@ static void updateCardsJson() {
   d["pinned"] = pinKey;
   JsonArray a = d["cards"].to<JsonArray>();
   std::vector<String> seen;
-  for (auto &c : rot.all()) {
+  std::vector<Card> list = fullCards;  // everything enabled, even what curation is holding back right now
+  Card clock;
+  clock.kind = CARD_CLOCK;
+  list.insert(list.begin(), clock);
+  for (auto &c : list) {
     String k = pinKeyOf(c);
     if (CFG.has(seen, k)) continue;
     seen.push_back(k);
@@ -211,11 +218,14 @@ static int pollWheel() {
 
 static time_t nowUtc() { return time(nullptr); }
 
-static bool isNight(time_t t) {
-  struct tm lt;
-  localtime_r(&t, &lt);
-  int h = lt.tm_hour, s = CFG.nightStart, e = CFG.nightEnd;
-  return s > e ? (h >= s || h < e) : (h >= s && h < e);
+// night: dimmer, warmer colours, quiet sounds, a sleepy pet. nightLevel (desk.cpp) follows the sun or fixed hours.
+static bool isNight(time_t t) { return nightLevel(t) >= 0.5f; }
+// brightness for this moment: day -> night brightness along the evening / morning ramp; also sets the night palette
+static uint8_t brightnessNow(time_t t) {
+  float n = nightLevel(t);
+  n = roundf(n * 32) / 32;  // 32 steps: the palette's colour cache is rebuilt only when the step changes
+  paletteSetNight(n, CFG.nightWarm);
+  return (uint8_t)lroundf(CFG.brightness + (CFG.nightBrightness - CFG.brightness) * n);
 }
 
 // ------------------------------------------------------------------ waiting while staying responsive
@@ -276,7 +286,7 @@ static int pumpInner(uint32_t ms) {
           flatSince = 0;
           if (flatSleeping) {
             flatSleeping = false;
-            displaySetBrightness(isNight(nowUtc()) ? CFG.nightBrightness : CFG.brightness);
+            displaySetBrightness(brightnessNow(nowUtc()));
           }
         }
       }
@@ -1328,7 +1338,33 @@ static void rebuild() {
       if (!staleWhenOffline(c)) f.push_back(c);
     cards = f;
   }
-  rot.update(withClock(makePlaylist(cards), CFG.clockEvery));
+  fullCards = cards;
+  // curation (playlist.cpp): season / hour windows and weights; filler steps aside for a live favourite or a
+  // meeting about to start. A pinned or just-requested card always stays in.
+  bool favLive = false;
+  for (auto &c : cards) favLive |= c.pri >= PRI_FAV_LIVE;
+  const Meeting *nm = nextMeeting(meetings, now);
+  bool meetingSoon = nm && nm->start - now <= 600;
+  std::vector<Card> cur = curateCards(cards, now, favLive, meetingSoon);
+  for (const String &k : {pinKey, forceKey}) {
+    if (!k.length() || k == "clock") continue;
+    bool in = false;
+    for (auto &c : cur) in |= pinKeyOf(c) == k;
+    if (!in)
+      for (auto &c : cards)
+        if (pinKeyOf(c) == k) {
+          cur.push_back(c);
+          break;
+        }
+  }
+  // the clock comes round more often (and stays a little longer) when there's little else worth showing
+  int busyCards = 0;
+  for (auto &c : cur) busyCards += !isFillerCard(c);
+  std::vector<Card> pl = withClock(makePlaylist(cur), CFG.clockEvery);
+  if (busyCards <= 3)
+    for (auto &c : pl)
+      if (c.kind == CARD_CLOCK) c.dwell = CFG.clockDwell * 3 / 2;
+  rot.update(pl);
 }
 
 static String nextFavText(time_t now) {
@@ -1380,18 +1416,30 @@ static bool busyNow() {
 }
 
 // bottom-left of the clock: next meeting countdown, else next favorite game, else the date
-static String clockLeft(time_t now, uint32_t &color) {
-  const Meeting *m = nextMeeting(meetings, now);
-  if (m && m->start - now <= CFG.meetingSoonMinutes * 60L) {
-    color = m->start - now <= 5 * 60 ? 0xFF2020 : 0xFFC000;
-    return "MTG " + durationText(m->start - now);
+// what the clock's bottom line can say right now (desk.cpp clockLines ranks it)
+static ClockContext clockContext(time_t now) {
+  ClockContext cx;
+  cx.meetings = &meetings;
+  if (presAvail.length()) presenceBusy(presAvail, presActivity, cx.presLabel, cx.presColor);  // "IN CALL", "DND"...
+  if (CFG.sports != "off") {
+    for (auto &lg : CFG.leagues)  // a favourite playing now, from our side: "LAD 3-2"
+      for (auto &g : games[lg])
+        if (g.state == 'i' && isFavoriteGame(g) && !cx.liveScore.length()) {
+          bool home = CFG.isFavorite(g.league, g.home.abbr);
+          const Team &mine = home ? g.home : g.away, &them = home ? g.away : g.home;
+          cx.liveScore = mine.abbr + " " + String(mine.score) + "-" + String(them.score);
+          cx.liveColor = teamColor(mine);
+        }
+    String nf = nextFavText(now);
+    if (nf.length() <= 12) cx.nextFav = nf;
   }
-  String label;
-  if (presAvail.length()) {  // Teams: "IN CALL", "MEETING", "DND", "AWAY"
-    presenceBusy(presAvail, presActivity, label, color);
-    if (label.length()) return label;
-  }
-  return "";
+  cx.wx = wx;
+  cx.todos = allTodos().size();
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int hol = holidayOn(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
+  cx.dateColor = hol >= 0 ? holidayInfo(hol).color : 0x7A7A7A;
+  return cx;
 }
 
 // scroll a line across the panel: returns when the dwell is over and the text went by at least once
@@ -2089,18 +2137,25 @@ static int showCardInner(const Card *c) {
   if (!c || c->kind == CARD_CLOCK) {
     uint32_t t0 = millis();
     int dwell = c ? c->dwell : 5;
+    std::vector<ClockLine> lines;
+    uint32_t linesAt = 0;
+    int lastMin = -1;
     do {
       time_t now = nowUtc();
-      uint32_t col = 0;
-      String left = clockLeft(now, col);
-      if (!left.length() && CFG.sports != "off") {
-        left = nextFavText(now);
-        col = 0x707070;
-        if (left.length() > 7) left = "";
+      int curMin = (int)((now / 60) % 1440);
+      if (lastMin >= 0 && curMin != lastMin && CFG.transitions != "off") {  // the minute rolls over
+        if (CFG.clockStyle == "classic") displayTransitionNext(3, 0, 19);       // the time rows only
+        else if (CFG.clockStyle == "big") displayTransitionNext(3, 0, 32);
+        else if (CFG.clockStyle == "nixie" || CFG.clockStyle == "words") displayTransitionNext(1);
       }
-      struct tm lt;
-      localtime_r(&now, &lt);
-      int hol = holidayOn(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
+      lastMin = curMin;
+      ClockMode mode = clockMode(now);
+      if (lines.empty() || millis() - linesAt > 5000) {  // re-rank every 5 s (meetings, scores and weather move)
+        ClockContext cx = clockContext(now);
+        lines = clockLines(cx, now, mode);
+        linesAt = millis();
+      }
+      ClockLine line = clockLineAt(lines, millis() - t0);
       int frameMs = 1000;
       if (CFG.clockStyle == "big") drawBigClock(now);
       else if (CFG.clockStyle == "nixie") {
@@ -2111,7 +2166,7 @@ static int showCardInner(const Card *c) {
         static bool tetrisFirst = true;
         frameMs = drawTetrisClock(now, tetrisFirst) ? 35 : 250;
         tetrisFirst = false;
-      } else drawClockFace(now, wx, left, col, busyNow(), hol >= 0 ? holidayInfo(hol).color : 0x707070);
+      } else drawClockFace(now, wx, line.text, line.color, busyNow(), lines.back().color, mode == CM_QUIET);
       int r = pumpFrame(frameMs);
       if (r) return r;
     } while (millis() - t0 < (uint32_t)dwell * 1000);
@@ -2437,10 +2492,19 @@ static std::vector<String> shownKeys;
 static void noteShown(const Card *c) {
   if (!c) return;
   String k = pinKeyOf(*c);
+  if (k == forceKey) forceKey = "";  // shown once: curation decides again from the next rebuild
   if (shownKeys.empty() || shownKeys.back() != k) shownKeys.push_back(k);
   if (shownKeys.size() > 16) shownKeys.erase(shownKeys.begin());
 }
 static void jumpTo(const String &key) {
+  if (!rot.select(key)) {  // held back by curation (out of season, filler during a game...): bring it in once
+    for (auto &c : fullCards)
+      if (pinKeyOf(c) == key) {
+        forceKey = key;
+        rebuild();
+        break;
+      }
+  }
   if (!rot.select(key)) {
     drawMessage("NOT NOW", "not in list", 0x707070);
     pump(900);
@@ -2966,7 +3030,7 @@ static void runGames(int start) {
 
 void loop() {
   time_t now = nowUtc();
-  displaySetBrightness(flatSleeping ? 0 : isNight(now) ? CFG.nightBrightness : CFG.brightness);
+  displaySetBrightness(flatSleeping ? 0 : brightnessNow(now));
   soundSetVolume(CFG.volume);
 
   // WiFi dropped: keep showing screens (the clock still knows the time and has the last data) while it
@@ -3009,6 +3073,10 @@ void loop() {
   static uint32_t lastRebuild = 0;
   static bool lastFav = favOnly;
   bool rebuilt = false;
+  if (webSettingsApplied) {  // saved from the phone page without a restart: new screens / rules / styles
+    webSettingsApplied = false;
+    forceRebuild = true;
+  }
   if (rot.empty() || forceRebuild || favOnly != lastFav || millis() - lastRebuild > 30000) {
     rebuild();  // the rotator keeps its place
     lastRebuild = millis();
@@ -3040,6 +3108,11 @@ void loop() {
   if (rebuilt) updateCardsJson();  // the phone's card list
   if (pinKey.length() && !rot.select(pinKey)) rot.select("clock");  // pinned card gone for now (game over?): clock
   noteShown(rot.current());
+  static String lastShownKey;  // a different card than last time: blend into it (render.cpp transitions)
+  String curKey = rot.current() ? rot.current()->key : String();
+  if (curKey != lastShownKey && lastShownKey.length() && CFG.transitions != "off")
+    displayTransitionNext(CFG.transitions == "slide" ? 2 : 1);
+  lastShownKey = curKey;
   int r = showCard(rot.current());
   if (r == 8) {  // triple tap: straight to the clock
     jumpTo("clock");

@@ -19,10 +19,16 @@ void drawCelebrateFrame(const String &abbr, const String &text, uint32_t bg, uin
 // fantasy scroller: draw one frame with text offset x
 void drawScrollFrame(const String &title, uint32_t titleColor, const String &text, int x);
 
+// ---- the panel's last frame (RGB565, w x h upright, w*h <= 2048) for the phone page's mirror; no = frame counter
+bool displayFrame(uint16_t *out, int &w, int &h, uint32_t &no);
+// blend the next frame in from the current one: 1 fade, 2 push from the right, 3 roll rows y0..y1 up
+void displayTransitionNext(int kind, int y0 = 0, int y1 = 32);
+
 // desk clock screens
-// left = "" shows the date; otherwise e.g. "MTG 12M" in leftColor. busy = red frame.
+// left = "" shows the date; otherwise e.g. "MTG 12M" in leftColor (desk.h clockLines picks it). busy = red frame.
+// quiet (the night hours): the time alone, lower and centred.
 void drawClockFace(time_t now, const Weather &w, const String &left, uint32_t leftColor, bool busy,
-                   uint32_t dateColor = 0x707070);  // date tinted on holidays
+                   uint32_t dateColor = 0x7A7A7A, bool quiet = false);  // date tinted on holidays
 void drawMeeting(const Card &c, int x, bool busy);       // x = subject scroll offset
 void drawTodo(const Card &c, int item, int x);
 void drawCountdown(const Card &c);

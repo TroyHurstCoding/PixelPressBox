@@ -18,6 +18,7 @@
 
 static WebServer server(80);
 volatile bool webWantsRestart = false;
+volatile bool webSettingsApplied = false;  // settings changed in place: rebuild the playlist
 String webTestSound;
 volatile bool webNext = false;
 volatile bool webToggleFav = false;
@@ -126,7 +127,14 @@ static void handleSave() {
     serializeJsonPretty(in, text);
   }
   if (!writeConfigText(text)) return server.send(400, "text/plain", "Not saved: the card couldn't be written.");
-  server.send(200, "text/plain", "Saved. Restarting...");
+  // only screens, brightness, night, clock or volume changed: take them over now (this runs on the display task,
+  // which holds the data lock); anything else restarts the clock as before
+  if (oldOk && settingsLiveOnly(old, in)) {
+    applySettingsLive(in);
+    webSettingsApplied = true;
+    return server.send(200, "text/plain", "applied");
+  }
+  server.send(200, "text/plain", "restart");
   webWantsRestart = true;
 }
 
@@ -255,6 +263,17 @@ void webBegin() {
     server.send(200, "text/plain", "checking");
   });
   server.on("/cards", HTTP_GET, [] { server.send(200, "application/json", webCardsJson); });
+  // the panel's last frame for the phone page's live mirror: w*h RGB565 pixels, little-endian, rows top first
+  server.on("/frame", HTTP_GET, [] {
+    static uint16_t buf[64 * 32];
+    int w, h;
+    uint32_t no;
+    if (!displayFrame(buf, w, h, no)) return server.send(503, "text/plain", "no display");
+    server.sendHeader("X-Size", String(w) + "x" + String(h));
+    server.sendHeader("X-Frame", String(no));
+    server.sendHeader("Cache-Control", "no-store");
+    server.send_P(200, "application/octet-stream", (const char *)buf, w * h * 2);
+  });
   server.on("/pin", HTTP_GET, [] {  // /pin?k=clock   /pin?k=   (empty = rotate)   /pin?k=__current__
     webPinRequest = server.arg("k");
     webPinChanged = true;

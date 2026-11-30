@@ -1,6 +1,7 @@
 // render5d.cpp - batch 5 data screens: launches, playoff race, park waits, stocks, news, last play, drive time,
 // Powerball, pick'em. Each draw function paints one whole frame (gfxBegin clears the back buffer, so even the news
 // banner is a full frame: the banner slides over a dimmed team-colour backdrop).
+#include "palette.h"
 #include <Arduino.h>
 #include <algorithm>
 #include <cmath>
@@ -15,7 +16,7 @@ extern Settings CFG;
 using namespace gu;
 
 namespace {
-const uint32_t GREEN = 0x30E070, RED = 0xFF4040, AMBER = 0xFFB020, GREY = 0x909090, DIM = 0x505050;
+const uint32_t GREEN = pal::GREEN, RED = 0xFF4040, AMBER = pal::AMBER, GREY = 0x909090, DIM = 0x505050;  // palette.h
 
 String up(String s) { s = foldAscii(s); s.toUpperCase(); return s; }
 

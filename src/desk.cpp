@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include "holidays.h"
+#include "palette.h"
 
 // days since 1970-01-01 for a civil date (Howard Hinnant's algorithm)
 static long daysFromCivil(int y, int m, int d) {
@@ -87,6 +88,24 @@ bool sunTimes(float lat, float lon, time_t now, time_t &rise, time_t &set) {
   return true;
 }
 
+float nightLevel(time_t now) {
+  if (CFG.nightMode != "hours" && (CFG.lat != 0 || CFG.lon != 0)) {
+    time_t rise, set;
+    if (sunTimes(CFG.lat, CFG.lon, now, rise, set)) {
+      const long RAMP = 30 * 60, off = CFG.nightOffsetMin * 60L;
+      time_t dusk = set + off, dawn = rise - off;  // fully dark from dusk until dawn
+      if (now >= dusk || now < dawn) return 1.0f;
+      if (now >= dusk - RAMP) return (float)(now - (dusk - RAMP)) / RAMP;  // evening: dimming down
+      if (now < dawn + RAMP) return 1.0f - (float)(now - dawn) / RAMP;     // morning: coming back up
+      return 0.0f;
+    }
+  }
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int h = lt.tm_hour, s = CFG.nightStart, e = CFG.nightEnd;
+  return (s > e ? (h >= s || h < e) : (h >= s && h < e)) ? 1.0f : 0.0f;
+}
+
 float moonPhase(time_t t) {
   const double synodic = 29.530588853, ref = 947182440.0;  // new moon 2000-01-06 18:14 UTC
   double p = fmod(((double)t - ref) / 86400.0 / synodic, 1.0);
@@ -145,6 +164,108 @@ const Meeting *nextMeeting(const std::vector<Meeting> &ms, time_t now) {
   for (auto &m : ms)
     if (counts(m) && m.start > now && (!best || m.start < best->start)) best = &m;
   return best;
+}
+
+// ---------------------------------------------------------------- the clock face's bottom line
+ClockMode clockMode(time_t now) {
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int h = lt.tm_hour, s = CFG.nightStart, e = CFG.nightEnd;
+  if (s > e ? (h >= s || h < e) : (h >= s && h < e)) return CM_QUIET;
+  if (h >= 5 && h < 10) return CM_MORNING;
+  if (h >= 16) return CM_EVENING;
+  return CM_DAY;
+}
+
+uint32_t tempColor(int t, bool fahrenheit) {
+  float f = fahrenheit ? t : t * 9.0f / 5 + 32;
+  if (f <= 45) return mixRgb(0x60A0FF, 0xFFFFFF, std::max(0.0f, (f - 30) / 15));  // 30F and under: full blue
+  if (f <= 75) return 0xFFFFFF;
+  return mixRgb(0xFFFFFF, 0xFF9040, std::min(1.0f, (f - 75) / 15));               // 90F and over: full orange
+}
+
+static String upperName(const String &s, unsigned maxLen) {
+  String u = foldAscii(s);
+  u.toUpperCase();
+  u.trim();
+  return u.length() > maxLen ? u.substring(0, maxLen) : u;
+}
+
+std::vector<ClockLine> clockLines(const ClockContext &cx, time_t now, ClockMode mode) {
+  std::vector<ClockLine> out;
+  auto add = [&](const String &t, uint32_t c, bool urgent = false) {
+    ClockLine l;
+    l.text = t, l.color = c, l.urgent = urgent;
+    out.push_back(l);
+  };
+  struct tm lt;
+  localtime_r(&now, &lt);
+  static const char *DAYS[] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+  String date = String(DAYS[lt.tm_wday]) + " " + String(lt.tm_mday);
+  if (mode == CM_QUIET) {
+    add(date, cx.dateColor);
+    return out;
+  }
+  static const std::vector<Meeting> none;
+  const std::vector<Meeting> &ms = cx.meetings ? *cx.meetings : none;
+  // 1-2: about to be busy, or busy now
+  const Meeting *m = nextMeeting(ms, now);
+  if (m && m->start - now <= CFG.meetingSoonMinutes * 60L)
+    add("MTG " + durationText(m->start - now), m->start - now <= 5 * 60 ? 0xFF2020 : 0xFFC000, true);
+  if (cx.presLabel.length()) add(cx.presLabel, cx.presColor, true);
+  // 3: a favourite playing now
+  if (cx.liveScore.length()) add(cx.liveScore, cx.liveColor);
+  // 4: weather worth knowing about
+  if (cx.wx.ok) {
+    if (cx.wx.rainPct >= 50 && wxKind(cx.wx.code) != WX_RAIN && wxKind(cx.wx.code) != WX_STORM)
+      add("RAIN " + String(cx.wx.rainPct) + "%", 0x4C9CFF);
+    if (cx.wx.uv >= 8 && cx.wx.day) add("UV " + String(cx.wx.uv), 0xB070FF);
+    if (cx.wx.aqi >= 150) add("AQI " + String(cx.wx.aqi), 0xFF7A18);
+  }
+  // 5: a countdown or holiday this week
+  for (auto &cd : CFG.countdowns) {
+    int d = daysUntil(cd, now);
+    if (d >= 1 && d <= 7) add(upperName(cd.name, 9) + " " + String(d) + "D", cd.color);
+  }
+  int away = 0;
+  int hol = nextHoliday(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, 3, away);
+  if (hol >= 0 && away >= 1) add(String(holidayInfo(hol).shortName) + " " + String(away) + "D", holidayInfo(hol).color);
+  // 6: what this part of the day is about
+  if (mode == CM_MORNING) {
+    if (cx.wx.ok && (cx.wx.hi || cx.wx.lo))
+      add("H" + String(cx.wx.hi) + " L" + String(cx.wx.lo), tempColor(cx.wx.hi, CFG.fahrenheit));
+    if (m && m->start - now < 12 * 3600L && m->start - now > CFG.meetingSoonMinutes * 60L)
+      add("1ST " + clockText(m->start), 0xB4B4B4);
+  } else if (mode == CM_DAY) {
+    if (m && m->start - now < 8 * 3600L && m->start - now > CFG.meetingSoonMinutes * 60L)
+      add("NEXT " + clockText(m->start), 0xB4B4B4);
+  } else if (mode == CM_EVENING) {
+    time_t rise, set;
+    if ((CFG.lat != 0 || CFG.lon != 0) && sunTimes(CFG.lat, CFG.lon, now, rise, set) && set > now &&
+        set - now < 3 * 3600L)
+      add("SUNSET " + clockText(set), 0xFF9A3C);
+    else if (m && m->start - now < 20 * 3600L && m->start - now > CFG.meetingSoonMinutes * 60L) {
+      struct tm ms_;
+      localtime_r(&m->start, &ms_);
+      if (ms_.tm_yday != lt.tm_yday) add("TMRW " + clockText(m->start), 0xB4B4B4);
+    }
+  }
+  // 7-8: a favourite's next game, the to-do list
+  if (cx.nextFav.length()) add(cx.nextFav, 0x7A7A7A);
+  if (cx.todos > 0) add(String(cx.todos) + " TODO", 0x7A7A7A);
+  add(date, cx.dateColor);
+  return out;
+}
+
+ClockLine clockLineAt(const std::vector<ClockLine> &lines, uint32_t ms) {
+  if (lines.empty()) return ClockLine();
+  for (auto &l : lines)
+    if (l.urgent) return l;
+  // the top two (if any) and the date, in turn
+  std::vector<const ClockLine *> turn;
+  for (size_t i = 0; i + 1 < lines.size() && turn.size() < 2; i++) turn.push_back(&lines[i]);
+  turn.push_back(&lines.back());
+  return *turn[(ms / 5000) % turn.size()];
 }
 
 bool isBusy(const std::vector<Meeting> &ms, time_t now, BusyMode mode) {

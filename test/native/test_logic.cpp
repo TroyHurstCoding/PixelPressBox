@@ -18,6 +18,7 @@
 #include "../../src/motion.h"
 #include "../../src/wifinet.h"
 #include "../../src/astro.h"
+#include "../../src/palette.h"
 
 Settings CFG;
 static std::string FIXTURE;
@@ -113,7 +114,39 @@ static void test_playlist() {
   assert(r.current()->key == "nfl:2");
   r.update(makePlaylist(buildCards(games, now, {})));
   assert(r.current()->key == "nfl:2");  // keeps its place after a refresh
-  puts("ok  priorities, takeover mix, rotator");
+  // curation: the fireplace on winter evenings (twice in December), toys off during the workday, filler steps
+  // aside while a favourite plays; config overrides win
+  setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+  tzset();
+  CFG.rotation.clear();
+  time_t decEve = parseIsoUtc("2026-12-04T03:00:00");   // Thu Dec 3, 7 PM
+  time_t julEve = parseIsoUtc("2026-07-10T02:00:00");   // Thu Jul 9, 7 PM
+  time_t workday = parseIsoUtc("2026-12-03T19:00:00");  // Thu 11 AM
+  assert(rotationWeight("fire", decEve) == 2 && rotationWeight("fire", julEve) == 0 && rotationWeight("fire", workday) == 0);
+  assert(rotationWeight("snake", workday) == 0 && rotationWeight("snake", decEve) == 1);
+  assert(rotationWeight("aquarium", workday) == 1 && rotationWeight("history", workday) == 1);
+  Settings::RotRule always;
+  always.months = 0xFFF, always.from = 0, always.to = 24;
+  CFG.rotation["fire"] = always;
+  assert(rotationWeight("fire", julEve) == 1);  // the owner wants it all year: no December boost either
+  CFG.rotation.clear();
+  auto amb = [](const char *k) {
+    Card c;
+    c.kind = CARD_AQUARIUM;
+    c.key = k;
+    c.pri = PRI_AMBIENT;
+    return c;
+  };
+  std::vector<Card> mixed = {cards[0], amb("fire"), amb("aquarium"), amb("snake")};
+  auto cur = curateCards(mixed, decEve, false, false);
+  int fires = 0;
+  for (auto &c : cur) fires += pinKeyOf(c) == "fire";
+  assert(fires == 2 && cur.size() == 5);  // fire twice, aquarium, snake, the game
+  cur = curateCards(mixed, decEve, true, false);
+  assert(cur.size() == 1 && cur[0].key == "nfl:1");  // a favourite live: just the game (and the clock)
+  cur = curateCards(mixed, workday, false, false);
+  assert(cur.size() == 2);  // the game + aquarium
+  puts("ok  priorities, takeover mix, rotator, curation (season, hours, weights, live game)");
 }
 
 static void test_scorewatch() {
@@ -575,6 +608,95 @@ static void test_batch3() {
   puts("ok  accelerometer orientation, trivia text, Billboard dates, surf, Fly the W, planets & sun");
 }
 
+// the clock's bottom line: what wins, the rotation, the parts of the day
+static void test_clock_lines() {
+  setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+  tzset();
+  Settings keep = CFG;
+  CFG.nightStart = 23, CFG.nightEnd = 7, CFG.meetingSoonMinutes = 60, CFG.twelveHour = true;
+  CFG.lat = 34.05f, CFG.lon = -118.24f;
+  CFG.countdowns.clear();
+  time_t morning = parseIsoUtc("2026-11-12T15:30:00");  // Thu 7:30 AM
+  assert(clockMode(morning) == CM_MORNING);
+  assert(clockMode(parseIsoUtc("2026-11-12T20:00:00")) == CM_DAY);      // noon
+  assert(clockMode(parseIsoUtc("2026-11-13T00:30:00")) == CM_EVENING);  // 4:30 PM
+  assert(clockMode(parseIsoUtc("2026-11-13T08:00:00")) == CM_QUIET);    // midnight
+  ClockContext cx;
+  std::vector<Meeting> ms = {{"Standup", morning + 2 * 3600, morning + 2 * 3600 + 900, "busy"}};  // 9:30
+  cx.meetings = &ms;
+  cx.wx.ok = true, cx.wx.temp = 52, cx.wx.hi = 68, cx.wx.lo = 49, cx.wx.code = 1, cx.wx.rainPct = 70;
+  auto lines = clockLines(cx, morning, CM_MORNING);
+  // rain chance first, then the morning's high/low and first meeting, the date last
+  assert(lines.size() == 4 && lines[0].text == "RAIN 70%" && lines[1].text == "H68 L49" &&
+         lines[2].text == "1ST 9:30A" && lines.back().text == "THU 12");
+  // rotation: the top two and the date, 5 s each
+  assert(clockLineAt(lines, 0).text == "RAIN 70%" && clockLineAt(lines, 5000).text == "H68 L49" &&
+         clockLineAt(lines, 10000).text == "THU 12" && clockLineAt(lines, 15000).text == "RAIN 70%");
+  // a meeting 10 minutes out is urgent: shown alone, ahead of everything
+  time_t soon = morning + 2 * 3600 - 600;
+  lines = clockLines(cx, soon, CM_MORNING);
+  assert(lines[0].text == "MTG 10M" && lines[0].urgent && clockLineAt(lines, 7000).text == "MTG 10M");
+  // a live favourite beats the weather; to-dos come after
+  cx.liveScore = "LAD 3-2", cx.todos = 3, cx.wx.rainPct = 0;
+  lines = clockLines(cx, parseIsoUtc("2026-11-12T20:00:00"), CM_DAY);
+  assert(lines[0].text == "LAD 3-2" && lines[lines.size() - 2].text == "3 TODO");
+  // evening: sunset (4:50 PM in LA) when it's coming up
+  lines = clockLines(ClockContext(), parseIsoUtc("2026-11-13T00:05:00"), CM_EVENING);  // 4:05 PM
+  assert(lines[0].text.startsWith("SUNSET 4:"));
+  // quiet hours: the date only
+  lines = clockLines(cx, parseIsoUtc("2026-11-13T08:00:00"), CM_QUIET);
+  assert(lines.size() == 1);
+  // temperature colours: cold blue, mild white, hot orange
+  assert(tempColor(25, true) == 0x60A0FF && tempColor(65, true) == 0xFFFFFF && tempColor(95, true) == 0xFF9040);
+  assert(tempColor(18, false) == 0xFFFFFF);  // 18 C = 64 F
+  CFG = keep;
+  puts("ok  clock bottom line: ranking, rotation, morning / day / evening / quiet");
+}
+
+// night schedule (desk.cpp nightLevel) and the LED palette (palette.cpp)
+static void test_night_palette() {
+  setenv("TZ", "PST8PDT,M3.2.0,M11.1.0", 1);
+  tzset();
+  Settings keep = CFG;
+  CFG.lat = 34.05f, CFG.lon = -118.24f;
+  CFG.nightMode = "sun";
+  CFG.nightOffsetMin = 30;
+  // LA, Nov 12 2026: sunset ~16:50 PST -> dusk 17:20; sunrise ~6:20 -> dawn 5:50
+  assert(nightLevel(parseIsoUtc("2026-11-12T20:00:00")) == 0.0f);   // noon
+  float ramp = nightLevel(parseIsoUtc("2026-11-13T01:05:00"));      // 17:05, during the evening ramp
+  assert(ramp > 0.2f && ramp < 0.8f);
+  assert(nightLevel(parseIsoUtc("2026-11-13T02:00:00")) == 1.0f);   // 18:00
+  assert(nightLevel(parseIsoUtc("2026-11-13T11:00:00")) == 1.0f);   // 3 AM
+  float morn = nightLevel(parseIsoUtc("2026-11-13T14:05:00"));      // 6:05, coming back up
+  assert(morn > 0.2f && morn < 0.8f);
+  assert(nightLevel(parseIsoUtc("2026-11-13T15:00:00")) == 0.0f);   // 7 AM
+  CFG.nightMode = "hours";
+  CFG.nightStart = 23, CFG.nightEnd = 7;
+  assert(nightLevel(parseIsoUtc("2026-11-13T02:00:00")) == 0.0f);   // 18:00 is not night by the clock
+  assert(nightLevel(parseIsoUtc("2026-11-13T08:00:00")) == 1.0f);   // midnight
+  CFG.nightMode = "sun", CFG.lat = 0, CFG.lon = 0;                  // no location: falls back to the hours
+  assert(nightLevel(parseIsoUtc("2026-11-13T08:00:00")) == 1.0f);
+  CFG = keep;
+
+  // palette: black stays black, bright colours pass, too-dark ones are lifted keeping their hue
+  paletteSetNight(0, true);
+  assert(ledTone(0) == 0);
+  assert(ledTone(0xFFFFFF) == 0xFFFFFF && ledTone(0xFF8A2A) == 0xFF8A2A);
+  uint32_t dark = ledTone(0x1C0300);  // the old Yule palette's first ember: under the floor
+  assert(ledLuma(dark) > ledLuma(0x1C0300) && ((dark >> 16) & 255) > ((dark >> 8) & 255) * 4);  // brighter, still red
+  // night: warmer (blue cut more than red), higher floor
+  paletteSetNight(1, true);
+  uint32_t w = ledTone(0xFFFFFF);
+  assert(((w >> 16) & 255) == 255 && (w & 255) < 150);
+  assert(ledLuma(ledTone(0x101010)) > ledLuma(dark) - 1);
+  paletteSetNight(0, true);
+  // large areas: same hue, capped light
+  uint32_t a = areaSafe(0x2DFF5A);
+  assert(ledLuma(a) <= pal::AREA_LUMA && ((a >> 8) & 255) > ((a >> 16) & 255));
+  assert(areaSafe(0x203040) == 0x203040);
+  puts("ok  night schedule (sun + hours), LED palette floor / night warmth / area cap");
+}
+
 int main() {
   CFG.favorites = {{"mlb", "LAD"}, {"nfl", "LV"}, {"nba", "LAL"}};
   CFG.showAll = {"nfl"};
@@ -587,6 +709,8 @@ int main() {
   test_weather();
   test_holidays();
   test_sun_moon();
+  test_night_palette();
+  test_clock_lines();
   test_ufc();
   test_batch2();
   test_batch3();

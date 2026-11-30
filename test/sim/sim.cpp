@@ -57,6 +57,15 @@ int main() {
   drawClockFace(now, w, "MTG 18M", 0xFFC000, false); dump("02_clock_meeting_soon");
   w.code = 61;
   drawClockFace(now, w, "", 0, true); dump("03_clock_busy_rain");
+  // the smarter bottom line: a long line drops to the 3x5 font; quiet hours show the time alone
+  w.code = 2;
+  drawClockFace(now, w, "SUNSET 4:48P", 0xFF9A3C, false); dump("03b_clock_sunset_small");
+  drawClockFace(now, w, "H68 L49", 0xFFFFFF, false); dump("03c_clock_morning_hilo");
+  drawClockFace(now, w, "LAD 3-2", 0x1E90FF, false); dump("03d_clock_live_score");
+  drawClockFace(parseIsoUtc("2026-11-13T07:12:00"), w, "", 0, false, 0x7A7A7A, true); dump("03e_clock_quiet");
+  w.temp = 31;
+  drawClockFace(now, w, "RAIN 70%", 0x4C9CFF, false); dump("03f_clock_rain_cold");
+  w.temp = 58;
 
   std::vector<Meeting> ms = {{"Design review with Sam", now + 18 * 60, now + 48 * 60, "busy"},
                              {"Standup", now - 600, now + 900, "busy"}};

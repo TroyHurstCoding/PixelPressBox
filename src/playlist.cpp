@@ -90,7 +90,102 @@ bool Rotator::select(const String &key) {
   return false;
 }
 
-String pinKeyOf(const Card &c) { return c.kind == CARD_CLOCK ? String("clock") : c.key; }
+String pinKeyOf(const Card &c) {
+  if (c.kind == CARD_CLOCK) return "clock";
+  int hash = c.key.indexOf('#');  // "fire#2": the second showing of a weighted screen
+  return hash > 0 ? c.key.substring(0, hash) : c.key;
+}
+
+// ---------------------------------------------------------------- curation
+// Built-in rules. Anything not listed: weight 1, any time. Hours are local; to < from wraps past midnight.
+struct DefaultRule {
+  const char *key;
+  int weight, from, to;
+  uint16_t months;  // 0 = all year
+  bool atWork;      // false: kept off weekdays 9-5
+  int boostMonth;   // this month (1-12) the weight goes up by one; 0 = none
+};
+static const uint16_t WINTER = (1 << 10) | (1 << 11) | (1 << 0) | (1 << 1);  // Nov-Feb
+static const DefaultRule DEFAULTS[] = {
+    {"fire", 1, 16, 24, WINTER, true, 12},  // a fireplace on winter evenings, more often in December
+    {"aquarium", 1, -1, -1, 0, true, 0},  {"pendulum", 1, -1, -1, 0, true, 0},
+    {"cradle", 1, -1, -1, 0, true, 0},
+    // games and toys: not in the middle of the workday
+    {"snake", 1, -1, -1, 0, false, 0},    {"breakout", 1, -1, -1, 0, false, 0},
+    {"bounce", 1, -1, -1, 0, false, 0},   {"eyes", 1, -1, -1, 0, false, 0},
+    {"fortune", 1, -1, -1, 0, false, 0},  {"party", 1, -1, -1, 0, false, 0},
+    {"maze", 1, -1, -1, 0, false, 0},     {"slots", 1, -1, -1, 0, false, 0},
+};
+
+Settings::RotRule rotationRule(const String &key) {
+  Settings::RotRule r;
+  r.weight = 1, r.atWork = 1;
+  for (auto &d : DEFAULTS)
+    if (key == d.key) {
+      r.weight = d.weight, r.from = d.from, r.to = d.to, r.months = d.months, r.atWork = d.atWork;
+      break;
+    }
+  auto it = CFG.rotation.find(key);
+  if (it != CFG.rotation.end()) {  // the owner's choice wins, field by field
+    const Settings::RotRule &o = it->second;
+    if (o.weight >= 0) r.weight = o.weight;
+    if (o.from >= 0 || o.to >= 0) r.from = o.from, r.to = o.to;
+    if (o.months) r.months = o.months;
+    if (o.atWork >= 0) r.atWork = o.atWork;
+  }
+  return r;
+}
+
+int rotationWeight(const String &key, time_t now) {
+  Settings::RotRule r = rotationRule(key);
+  if (r.weight <= 0) return 0;
+  struct tm lt;
+  localtime_r(&now, &lt);
+  int h = lt.tm_hour;
+  if (r.from >= 0 && r.to >= 0 && r.from != r.to) {
+    int to = r.to % 24;
+    bool in = r.from < to ? (h >= r.from && h < to) : (h >= r.from || h < to);
+    if (r.to == 24) in = h >= r.from;
+    if (!in) return 0;
+  }
+  if (r.months && !(r.months & (1 << lt.tm_mon))) return 0;
+  if (!r.atWork && lt.tm_wday >= 1 && lt.tm_wday <= 5 && h >= 9 && h < 17) return 0;
+  int w = r.weight;
+  if (CFG.rotation.find(key) == CFG.rotation.end() || CFG.rotation.at(key).weight < 0)
+    for (auto &d : DEFAULTS)
+      if (key == d.key && d.boostMonth == lt.tm_mon + 1) w++;
+  return std::min(3, w);
+}
+
+bool isFillerCard(const Card &c) { return c.pri < PRI_ALL_PRE && c.kind != CARD_CLOCK && c.kind != CARD_GAME; }
+
+std::vector<Card> curateCards(const std::vector<Card> &cards, time_t now, bool favLive, bool meetingSoon) {
+  std::vector<Card> out;
+  std::vector<std::pair<size_t, Card>> extra;  // second / third showings, placed half a round later
+  for (auto &c : cards) {
+    if (!isFillerCard(c)) {
+      out.push_back(c);
+      continue;
+    }
+    if (favLive || meetingSoon) continue;  // filler steps aside while something matters
+    int w = rotationWeight(c.key, now);
+    if (w <= 0) continue;
+    out.push_back(c);
+    for (int k = 2; k <= w; k++) {
+      Card d = c;
+      d.key = c.key + "#" + String(k);
+      extra.push_back({out.size() - 1, d});
+    }
+  }
+  if (extra.empty()) return out;
+  size_t n = out.size();
+  std::vector<Card> res = out;  // insert each copy about half the list after its first showing
+  for (size_t e = extra.size(); e-- > 0;) {
+    size_t at = std::min(res.size(), extra[e].first + 1 + n / 2);
+    res.insert(res.begin() + at, extra[e].second);
+  }
+  return res;
+}
 
 String cardLabel(const Card &c) {
   switch (c.kind) {

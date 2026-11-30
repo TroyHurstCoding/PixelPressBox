@@ -1,7 +1,9 @@
 // webpage.h - the phone page served at http://pixelpressbox.local (one file: HTML + CSS + JS, kept in flash).
-// It reads /config (the SD card's config.json), shows the common settings as dropdowns, switches and sliders, and
-// posts the whole file back to /save. Anything it doesn't show is kept as it was; "Edit the settings file" under
-// System is the escape hatch for the rest. Preview on a computer: python3 tools/preview_page.py
+// Tabs: Home (live picture of the panel, quick actions, to-dos), Screens (what rotates and when, play), Settings
+// (searchable), System (WiFi, accounts, motion, firmware, the raw settings file). It reads /config (the SD card's
+// config.json) and posts the whole file back to /save: changes to screens, brightness, night or the clock apply
+// at once, anything else restarts the clock. Keys it doesn't show are kept as they were.
+// Preview on a computer: python3 tools/preview_page.py
 #pragma once
 #include <Arduino.h>
 
@@ -9,99 +11,117 @@ static const char WEB_PAGE[] PROGMEM = R"HTML(<!doctype html><html lang="en"><he
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0e1014">
 <title>PixelPressbox</title>
 <style>
-:root{--bg:#0e1014;--card:#181b22;--line:#272b35;--tx:#eef0f4;--mut:#8b93a3;--acc:#ffc000;--ok:#2fbf71;--bad:#e5484d}
+:root{--bg:#0e1014;--card:#171a21;--line:#262a34;--tx:#eef0f4;--mut:#8b93a3;--acc:#ffc000;--ok:#2fbf71;--bad:#e5484d}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;padding:0 0 calc(76px + env(safe-area-inset-bottom))}
-header{position:sticky;top:0;z-index:5;background:rgba(14,16,20,.94);backdrop-filter:blur(8px);padding:14px 16px 10px;border-bottom:1px solid var(--line)}
-h1{font-size:19px;margin:0;letter-spacing:.3px}h1 b{color:var(--acc)}
-#st{color:var(--mut);font-size:13px;margin-top:3px;min-height:18px}
-main{max-width:640px;margin:0 auto;padding:12px}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;padding:0 0 calc(80px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:rgba(14,16,20,.94);backdrop-filter:blur(8px);padding:12px 16px 9px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0;letter-spacing:.3px}h1 b{color:var(--acc)}
+#st{color:var(--mut);font-size:13px;margin-top:2px;min-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+main{max-width:640px;margin:0 auto;padding:12px 16px}
 section{display:none}section.on{display:block}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
 .card h2,summary{font-size:15px;font-weight:600;margin:0 0 10px}
+.card h2 small{font-weight:400;color:var(--mut);font-size:13px;margin-left:6px}
 details.card{padding:0}details.card>summary{padding:14px;margin:0;cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
 details.card>summary::-webkit-details-marker{display:none}details.card>summary:after{content:"+";color:var(--mut);font-size:20px;line-height:1}
 details[open].card>summary:after{content:"\2212"}details.card>.in{padding:0 14px 6px}
 .f{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 .f>span{flex:1;min-width:0}.f small{display:block;color:var(--mut);font-size:12.5px;margin-top:2px}
-select,input[type=text],input[type=number],input[type=password],textarea{background:#0c0e12;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font:inherit;max-width:100%}
-select{min-width:128px}.f input[type=text],.f input[type=number]{width:150px}
+select,input[type=text],input[type=number],input[type=password],input[type=search],textarea{background:#0c0e12;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font:inherit;max-width:100%}
+select{min-width:120px}.f input[type=text],.f input[type=number]{width:150px}
 input[type=range]{width:150px;accent-color:var(--acc)}
+input[type=search]{width:100%;margin-bottom:10px}
 .sw{position:relative;width:48px;height:28px;flex:none}.sw input{opacity:0;width:100%;height:100%;margin:0;position:absolute;z-index:1;cursor:pointer}
 .sw i{position:absolute;inset:0;background:#3a3f4b;border-radius:14px;transition:.15s}.sw i:after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
 .sw input:checked+i{background:var(--ok)}.sw input:checked+i:after{left:23px}.sw input:focus-visible+i{outline:2px solid var(--acc)}
-button,.btn{background:#262a34;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:11px 14px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
+button,.btn{background:#252933;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
 button:active{transform:scale(.97)}button.p{background:var(--acc);border-color:var(--acc);color:#111}button.r{background:var(--bad);border-color:var(--bad)}
-button.on{outline:2px solid var(--acc)}button:disabled{opacity:.5}
+button.on{outline:2px solid var(--acc);outline-offset:-2px}button:disabled{opacity:.5}button.s{padding:7px 11px;font-size:14px}
 .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}.g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:#1d2029;font-weight:500}.seg button+button{border-left:1px solid var(--line)}
+.lbl{color:var(--mut);font-size:12.5px;text-transform:uppercase;letter-spacing:.6px;margin:12px 0 6px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;padding:6px 0 10px}
 .chip{position:relative}.chip input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
 .chip span{display:block;padding:8px 12px;border-radius:20px;border:1px solid var(--line);color:var(--mut);font-size:14px}
 .chip input:checked+span{background:rgba(255,192,0,.14);border-color:var(--acc);color:var(--tx)}.chip input:focus-visible+span{outline:2px solid var(--acc)}
-.sub{color:var(--mut);font-size:12.5px;margin:10px 0 2px;text-transform:uppercase;letter-spacing:.6px}
+.sub{color:var(--mut);font-size:12.5px;margin:12px 0 2px;text-transform:uppercase;letter-spacing:.6px}
 .rowl{display:flex;gap:6px;padding:6px 0;align-items:center}.rowl input[type=text]{flex:1;min-width:0;width:auto}.rowl select{min-width:0}.rowl button{padding:8px 11px}
 input[type=color]{width:40px;height:38px;padding:2px;border:1px solid var(--line);border-radius:10px;background:#0c0e12}
 ul{list-style:none;margin:0;padding:0}li{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}li span{flex:1;min-width:0;overflow-wrap:anywhere}li.d span{text-decoration:line-through;color:var(--mut)}
 li input[type=checkbox]{width:22px;height:22px;accent-color:var(--ok)}li button{padding:6px 11px}
 nav{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:#12151b;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mut);padding:13px 4px;font-size:13px}nav button.on{color:var(--acc);outline:0;box-shadow:inset 0 2px var(--acc)}
-#bar{position:fixed;left:0;right:0;bottom:calc(50px + env(safe-area-inset-bottom));z-index:6;padding:10px 12px;background:linear-gradient(transparent,var(--bg) 40%);display:none}
-#bar button{width:100%;max-width:616px;display:block;margin:0 auto}
+nav button{flex:1;background:none;border:0;border-radius:0;color:var(--mut);padding:14px 4px;font-size:13px;font-weight:600}nav button.on{color:var(--acc);outline:0;box-shadow:inset 0 2px var(--acc)}
+#bar{position:fixed;left:0;right:0;bottom:calc(50px + env(safe-area-inset-bottom));z-index:6;padding:10px 16px;background:linear-gradient(transparent,var(--bg) 40%);display:none}
+#bar button{width:100%;max-width:608px;display:block;margin:0 auto}
 textarea{width:100%;height:46vh;font:13px ui-monospace,Menlo,monospace}
 .mut{color:var(--mut);font-size:13px}
+/* the live panel */
+.panel{background:#050608;border-radius:10px;padding:8px;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
+#cv{display:block;width:100%;height:auto;margin:0 auto;image-rendering:pixelated}#cv.tall{width:45%}
+.pin{color:var(--acc);font-size:13.5px;margin:10px 0 0;display:flex;align-items:center;gap:8px;justify-content:space-between}
+/* screens list */
+.sr{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.sr>span{flex:1;min-width:0}.sr small{display:block;color:var(--mut);font-size:12.5px}
+.sr select{min-width:0;width:118px;padding:7px 8px;font-size:14px}
+.hide{display:none!important}
 </style></head><body>
 <header><h1>Pixel<b>Pressbox</b></h1><div id="st">Connecting...</div></header>
 <main>
 <section id="t0" class="on">
- <div class="card"><h2>On screen now</h2>
-  <select id="pin" style="width:100%" aria-label="Screen to show"></select>
-  <div class="g2" style="margin-top:8px"><button class="p" data-go="/next">Next screen</button><button data-go="/pin?k=__current__">Keep this one</button></div>
-  <div class="g2" style="margin-top:8px"><button data-go="/pin?k=">Rotate all</button><button data-go="/favs">Favorites only on/off</button></div>
-  <p class="mut" id="pn" style="display:none;color:var(--acc)"></p>
- </div>
- <div class="card" id="dc"><h2>Drive time</h2><p id="dv" class="mut">Checking...</p>
-  <div class="g2"><button class="p" data-go="/jump?k=drive">Show on clock</button><button id="dr">Check now</button></div></div>
- <div class="card"><h2>Focus timer</h2><div class="g3"><button data-go="/focus?m=25">25 min</button><button data-go="/focus?m=50">50 min</button><button data-go="/focus?m=0">Stop</button></div></div>
- <div class="card"><h2>Sand timer</h2>
-  <div class="g3"><button id="sm">− 15 s</button><button id="sv5" disabled style="font-size:20px">1:00</button><button id="sp">+ 15 s</button></div>
-  <div class="g2" style="margin-top:8px"><button class="p" id="ss">Start</button><button data-go="/sand?s=0">Stop</button></div>
-  <p class="mut">On the clock: double tap, choose TIMER, then tap once for every 15 seconds.</p></div>
- <div class="card"><h2>Busy light</h2><div class="g3"><button data-go="/busy?m=0">Auto</button><button class="r" data-go="/busy?m=1">Busy</button><button data-go="/busy?m=2">Free</button></div></div>
- <div class="card"><h2>Games</h2><div class="g" id="games"></div>
-  <div class="g2" style="margin-top:8px"><button data-go="/game?g=99">Games menu</button><button data-go="/game?g=-1">Stop game</button></div>
-  <p class="mut">Tilt to play, tap the case for actions, double tap to quit. Shake the clock to open the menu.</p></div>
- <div class="card"><h2>Sounds</h2><div class="g" id="snd"><span class="mut">No sounds on the card</span></div></div>
-</section>
-<section id="t1">
+ <div class="card"><div class="panel" id="pv" role="button" aria-label="The clock's screen. Tap for the next screen, hold to keep this one"><canvas id="cv" width="384" height="192"></canvas></div>
+  <p class="mut" id="cvh" style="margin:8px 0 0">Tap the picture for the next screen. Hold it to keep this one on.</p>
+  <div class="pin" id="pn" style="display:none"><span id="pnt"></span><button class="s" data-go="/pin?k=">Rotate all</button></div></div>
+ <div class="card">
+  <div class="g3"><button class="p" data-go="/next">Next</button><button id="keep" data-go="/pin?k=__current__">Keep this</button><button data-go="/favs">Favorites</button></div>
+  <div class="lbl">Focus timer</div><div class="seg"><button data-go="/focus?m=25">25 min</button><button data-go="/focus?m=50">50 min</button><button data-go="/focus?m=0">Stop</button></div>
+  <div class="lbl">Busy light</div><div class="seg"><button data-go="/busy?m=0">Auto</button><button data-go="/busy?m=1">Busy</button><button data-go="/busy?m=2">Free</button></div></div>
  <div class="card"><h2>To-do</h2>
   <form id="tf" class="rowl"><input type="text" id="nt" placeholder="Add a to-do" maxlength="80" aria-label="New to-do"><button class="p">Add</button></form>
-  <ul id="tl"></ul><button data-go="/todo/clear" style="margin-top:10px">Clear finished</button></div>
+  <ul id="tl"></ul><button class="s" data-go="/todo/clear" style="margin-top:10px">Clear finished</button></div>
+ <div class="card hide" id="dc"><h2>Drive time</h2><p id="dv" class="mut">Checking...</p>
+  <div class="g2"><button data-go="/jump?k=drive">Show on clock</button><button id="dr">Check now</button></div></div>
 </section>
-<section id="t2"><div id="form"><div class="card mut">Loading settings...</div></div></section>
+<section id="t1">
+ <div class="card"><h2>Screens<small>on/off and when they come round</small></h2>
+  <input type="search" id="sq" placeholder="Find a screen" aria-label="Find a screen">
+  <div id="scr"><p class="mut">Loading...</p></div></div>
+ <div class="card"><h2>Play</h2><div class="g" id="games"></div>
+  <div class="g2" style="margin-top:8px"><button data-go="/game?g=99">Games menu</button><button data-go="/game?g=-1">Stop game</button></div>
+  <p class="mut">Tilt to play, tap the case for actions, double tap to quit. Shake the clock for the menu.</p>
+  <div class="lbl">Sand timer</div>
+  <div class="g3"><button id="sm">− 15 s</button><button id="sv5" disabled style="font-size:20px">1:00</button><button id="sp">+ 15 s</button></div>
+  <div class="g2" style="margin-top:8px"><button class="p" id="ss">Start</button><button data-go="/sand?s=0">Stop</button></div>
+  <div class="lbl">Sounds</div><div class="g" id="snd"><span class="mut">No sounds on the card</span></div></div>
+</section>
+<section id="t2"><input type="search" id="fq" placeholder="Search settings" aria-label="Search settings"><div id="form"><div class="card mut">Loading settings...</div></div></section>
 <section id="t3">
  <div class="card"><h2>WiFi</h2><p class="mut" id="wc"></p><ul id="wl"></ul>
   <div class="sub">Add another network</div>
   <form id="wf"><div class="rowl"><input type="text" id="ws" placeholder="Network name" maxlength="32" autocapitalize="off" autocorrect="off" aria-label="Network name"></div>
   <div class="rowl"><input type="password" id="wp" placeholder="Password" maxlength="64" style="flex:1" aria-label="Password"><button class="p">Save</button></div></form>
   <p class="mut">The clock remembers up to 8 networks and joins whichever is in range, strongest first.</p></div>
- <div class="card"><h2>Motion sensor</h2><p class="mut" id="mo">Checking...</p>
+ <div class="card"><h2>Outlook calendar</h2><p class="mut" id="ms"></p><div class="g2"><button data-go="/ms/login">Sign in</button><button data-go="/ms/logout">Sign out</button></div></div>
+ <details class="card"><summary>Accounts &amp; keys</summary><div class="in" id="acct"></div></details>
+ <details class="card"><summary>Motion sensor</summary><div class="in"><p class="mut" id="mo">Checking...</p>
   <div id="mv" style="display:none"><div class="f"><span>The clock thinks it is</span><b id="m1"></b></div>
   <div class="f"><span>Gravity on screen<small>right, down, toward you</small></span><span id="m2" style="flex:none"></span></div>
   <div class="f"><span>Sensor reading<small>x, y, z as the chip reports them</small></span><span id="m3" style="flex:none"></span></div>
   <div class="sub">Calibrate the mounting</div>
   <p class="mut">Do this once if the screen turns the wrong way. 1: stand the clock straight upright, wide, and press the first button. 2: lay it on its back, screen facing up, and press the second.</p>
   <div class="g2"><button data-cal="1">1. Standing upright</button><button data-cal="2">2. On its back</button></div>
-  <button data-cal="0" style="margin-top:8px;width:100%">Forget calibration</button></div></div>
- <div class="card"><h2>Outlook calendar</h2><p class="mut" id="ms"></p><div class="g2"><button data-go="/ms/login">Sign in</button><button data-go="/ms/logout">Sign out</button></div></div>
+  <button data-cal="0" style="margin:8px 0;width:100%">Forget calibration</button></div><div id="motf"></div></div></details>
+ <details class="card"><summary>Display panel</summary><div class="in" id="panf"></div></details>
  <div class="card"><h2>Firmware</h2><p class="mut" id="fw"></p>
-  <div class="g2"><button id="cu">Check for update</button><a class="btn" href="/update" style="text-align:center">Upload a file</a></div>
+  <div class="g2"><button id="cu">Check for update</button><a class="btn" href="/update">Upload a file</a></div>
+  <div id="updf"></div>
   <button data-go="/restart" style="margin-top:8px;width:100%">Restart the clock</button></div>
  <details class="card"><summary>Edit the settings file</summary><div class="in"><p class="mut">Everything, including the rarely changed options. Saving restarts the clock.</p>
   <textarea id="raw" spellcheck="false" aria-label="Settings file"></textarea><button class="p" id="rs" style="margin:8px 0 10px">Save file &amp; restart</button></div></details>
 </section>
 </main>
-<div id="bar"><button class="p" id="sv">Save &amp; restart</button></div>
-<nav><button class="on">Remote</button><button>To-do</button><button>Settings</button><button>System</button></nav>
+<div id="bar"><button class="p" id="sv">Save</button></div>
+<nav><button class="on">Home</button><button>Screens</button><button>Settings</button><button>System</button></nav>
 <script>
 const $=i=>document.getElementById(i),E=(t,p,...k)=>{const e=Object.assign(document.createElement(t),p||{});k.forEach(c=>e.append(c));return e};
 let cfg=null,tab=0;
@@ -111,89 +131,104 @@ const LG={nfl:'NFL',nba:'NBA',mlb:'MLB'};
 // [path, label, type, options/min, max, hint]
 const S=[
 ['Clock & display',[
- ['clock.portrait_style','Portrait clock face','sel',{stacked:'Stacked digits',analog:'Analog'}],
  ['clock.style','Clock face','sel',{classic:'Classic',big:'Big digits',nixie:'Nixie tubes',words:'Words',tetris:'Tetris'}],
+ ['clock.portrait_style','Clock face standing tall','sel',{stacked:'Stacked digits',analog:'Analog'}],
  ['twelve_hour','Time format','sel',{true:'12-hour',false:'24-hour'}],
- ['timezone','Time zone','sel',TZ],
+ ['timezone','Time zone','sel',TZ,0,'Changing it restarts the clock'],
  ['brightness','Brightness','rng',10,255],
- ['night.start','Dim at night from','sel',H],['night.end','Back to full at','sel',H],
- ['night.brightness','Night brightness','rng',0,120],
- ['clock.dwell','Clock stays up for','sel',{10:'10 seconds',20:'20 seconds',30:'30 seconds',60:'1 minute',120:'2 minutes'}],
+ ['display.transitions','Between screens','sel',{fade:'Fade',slide:'Slide',off:'Cut (no animation)'}],
+ ['clock.dwell','Clock stays up for','sel',{10:'10 seconds',20:'20 seconds',30:'30 seconds',60:'1 minute',120:'2 minutes'},0,'A little longer when not much else is on'],
  ['card_dwell','Other screens stay for','sel',{5:'5 seconds',7:'7 seconds',10:'10 seconds',15:'15 seconds',30:'30 seconds'}],
  ['clock.every','Show the clock','sel',{1:'After every screen',2:'Every 2 screens',3:'Every 3 screens',5:'Every 5 screens'}]]],
+['Night',[
+ ['night.mode','Dim the screen','sel',{sun:'After sunset, until sunrise',hours:'At set hours'},0,'Sunset needs your town under Weather'],
+ ['night.offset_min','Fully dim','sel',{0:'At sunset',15:'15 min after sunset',30:'30 min after sunset',60:'1 hour after sunset'}],
+ ['night.brightness','Night brightness','rng',0,120],
+ ['night.warm','Warm colours at night','swon',0,0,'Less blue light after dark'],
+ ['night.start','Quiet hours from','sel',H,0,'The clock shows just the time; with "At set hours" it also dims'],['night.end','Quiet hours until','sel',H],
+ ['sound.quiet_at_night','No sounds at night','sw']]],
 ['Weather',[
  ['weather.units','Temperature','sel',{F:'Fahrenheit',C:'Celsius'}],
  ['weather.lat','Latitude','num',0,0,'Your town, e.g. 34.05'],['weather.lon','Longitude','num',0,0,'West is negative, e.g. -118.24']]],
-['Sports',[
+['Sports & fantasy',[
  ['sports','Show games','sel',{all:'All chosen leagues',favorites:'My teams only',off:'No sports'}],
  ['favorites.nfl','My NFL teams','lst',0,0,'Abbreviations, e.g. LV, KC'],['favorites.nba','My NBA teams','lst'],['favorites.mlb','My MLB teams','lst'],
  ['show_all','Show every game in','lgs'],['celebrate','Celebrate my teams scoring in','lgs'],
  ['ufc.show','Next UFC event','sw'],['cards.standings','Standings','sw'],
- ['fantasy_players','Stat lines to follow (any league)','fan']]],
-['Sound',[
- ['sound.enabled','Sound','sw'],['sound.volume','Volume','rng',0,21],['sound.quiet_at_night','Quiet at night','sw'],
- ['mic.clap_control','Clap twice for the next screen','sw',0,0,'Uses the built-in microphones'],
- ['mic.sensitivity','Microphone sensitivity','sel',{low:'Low',medium:'Medium',high:'High',max:'Very high'}],
- ['mic.react','Screens react to loud sounds','swon',0,0,'The pet, robot eyes and aquarium fish jump at a bang or a shout'],
- ['mic.meter_offset','Noise meter correction (dB)','num',0,0,'Add or subtract to match a sound meter app; 0 = as built']]],
-['Yahoo Fantasy',[
- ['yahoo.client_id','Client ID','txl',0,0,'From your app at developer.yahoo.com/apps'],
- ['yahoo.client_secret','Client secret','txl'],
- ['yahoo.redirect_uri','Redirect URI','txl',0,0,'Exactly as on your Yahoo app, e.g. https://localhost:8080'],
- ['yahoo.refresh_token','Sign-in token','txl',0,0,'Run tools/yahoo_auth.py on your computer; it fills this in'],
- ['yahoo.team_key','Team key','txl',0,0,'e.g. 461.l.12345.t.3 (the sign-in script lists your teams)']]],
-['Fantasy football',[['fantasy_points','','fpts']]],
-["Pick'em",[['pickem.picks','','pick']]],
-['News alerts',[
- ['news_alerts.banners','Drop-down alerts','sw',0,0,'A banner slides over the screen for breaking news'],
+ ['fantasy_players','Stat lines to follow (any league)','fan'],
+ ['fantasy_points','Fantasy football','fpts'],
+ ['pickem.picks',"Pick'em",'pick'],
+ ['news_alerts.banners','Drop-down news alerts','sw',0,0,'A banner slides over the screen for breaking news'],
  ['news_alerts.sound','Alert sound','sw'],
- ['news_alerts.favorites','My teams','sw'],['news_alerts.fantasy_players','My fantasy players','sw',0,0,'From the Fantasy football section'],
+ ['news_alerts.favorites','Alerts for my teams','sw'],['news_alerts.fantasy_players','Alerts for my fantasy players','sw'],
  ['news_alerts.leagues','Leagues to watch','lgs'],
  ['news_alerts.keywords','Words that matter','kws',0,0,'With a team or player of yours, e.g. trade, injury, out'],
  ['news_alerts.quiet_from','No banners from','sel',H],['news_alerts.quiet_to','Until','sel',H]]],
-['Stocks',[['stocks','','stk']]],
-['Drive time',[
- ['drive_time.address','Destination','txl',0,0,'Address with city or ZIP, e.g. 100 Main St, Burbank CA'],
- ['drive_time.from_address','Starting point','txl',0,0,'Where the clock sits, e.g. your office. Blank = the latitude/longitude under Weather'],
- ['drive_time.label','Label','txt'],
- ['drive_time.tomtom_key','TomTom key','txl',0,0,'Free at developer.tomtom.com (2,500 checks a day)'],
- ['drive_time.from_hour','Shown more often on weekdays from','sel',H,0,'Your usual leaving time, e.g. 4 PM for the drive home'],['drive_time.to_hour','Until','sel',H]]],
 ['Work & focus',[
  ['outlook.busy_light','Busy light during meetings','sw'],['outlook.teams_presence','Use Teams status','sw'],['outlook.flagged_email','Flagged emails as to-dos','sw'],
  ['outlook.sync_tasks','Sync Microsoft To Do','sw'],
  ['outlook.chime_minutes','Meeting chime','sel',{0:'Off',1:'1 minute before',2:'2 minutes before',5:'5 minutes before',10:'10 minutes before'}],
  ['focus.minutes','Focus session','sel',{15:'15 minutes',25:'25 minutes',45:'45 minutes',50:'50 minutes',60:'1 hour'}],
- ['focus.break','Break after','sel',{0:'No break',5:'5 minutes',10:'10 minutes',15:'15 minutes'}]]],
-['Screens in the rotation',[
- ['cards','','chips',[['Info',{weather_details:'Weather',sun_moon:'Sun & moon',date_progress:'Year progress',on_this_day:'On this day',word_of_the_day:'Word of the day',dad_jokes:'Dad jokes',trivia:'Trivia',facts_quotes:'Facts & quotes',billboard:'Billboard #1s',national_day:'National day',hacker_news:'Hacker News',surf:'Surf report',iss_map:'Space station',planets:'Planets',fly_the_w:'Win flag',launches:'Rocket launches',ride_waits:'Ride waits',stocks:'Stocks',drive_time:'Drive time',powerball:'Powerball',news_alerts:'News alerts list'}],
-  ['Clocks',{nixie_clock:'Nixie',big_clock:'Big digits',word_clock:'Words',tetris_clock:'Tetris',portrait_clock:'Tall clock',binary_clock:'Binary',sun_clock:'Sun arc',city_clock:'City skyline',world_clock:'World clock',sand_clock:'Sand',split_flap_clock:'Split-flap',dials_clock:'Analog + dials',terminal_clock:'Terminal',slot_clock:'Slot machine',life_in_weeks:'Life in weeks'}],
-  ['Sports',{win_probability:'Win probability',top_performers:'Top performers',next_game:'Next game',golf:'Golf leaderboard',fantasy_points:'Fantasy points',yahoo_matchup:'Yahoo matchup',yahoo_scoreboard:'Yahoo league scores',yahoo_standings:'Yahoo standings',last_play:'Last play',playoff_race:'Playoff race',pickem:"Pick'em"}],
-  ['Fun',{pet:'Pixel pet',robot_eyes:'Robot eyes',fortune_ball:'Fortune ball (shake)',party_tools:'Dice, coin & spinner (shake)',maze:'Maze'}],
-  ['Ambient',{fireplace:'Fireplace',digital_rain:'Digital rain',aquarium:'Aquarium',bouncing_logo:'Bouncing logo',snake:'Snake',breakout:'Breakout',double_pendulum:'Pendulum',newtons_cradle:"Newton's cradle",water:'Water',images:'My pictures',beer:'Beer glass',hourglass:'Hourglass',lava_lamp:'Lava lamp',game_of_life:'Game of Life',visualizer:'Sound visualizer',noise_meter:'Noise meter',planes:'Planes overhead'}]]],
+ ['focus.break','Break after','sel',{0:'No break',5:'5 minutes',10:'10 minutes',15:'15 minutes'}],
+ ['countdowns','Countdowns','cds'],
+ ['drive_time.address','Drive time: destination','txl',0,0,'Address with city or ZIP, e.g. 100 Main St, Burbank CA'],
+ ['drive_time.from_address','Drive time: starting point','txl',0,0,'Where the clock sits, e.g. your office. Blank = the latitude/longitude under Weather'],
+ ['drive_time.label','Drive time label','txt'],
+ ['drive_time.from_hour','Drive time shown more often from','sel',H,0,'Your usual leaving time, e.g. 4 PM for the drive home'],['drive_time.to_hour','Until','sel',H],
+ ['stocks','Stocks','stk']]],
+['Sound',[
+ ['sound.enabled','Sound','sw'],['sound.volume','Volume','rng',0,21],
+ ['mic.clap_control','Clap twice for the next screen','sw',0,0,'Uses the built-in microphones'],
+ ['mic.sensitivity','Microphone sensitivity','sel',{low:'Low',medium:'Medium',high:'High',max:'Very high'}],
+ ['mic.react','Screens react to loud sounds','swon',0,0,'The pet, robot eyes and aquarium fish jump at a bang or a shout'],
+ ['mic.meter_offset','Noise meter correction (dB)','num',0,0,'Add or subtract to match a sound meter app; 0 = as built']]],
+['Screen extras',[
  ['cards.bounce_text','Bouncing logo text','txt'],
+ ['cards.rain_word','Word hidden in the rain','txt'],
  ['cards.split_flap_sound','Split-flap clicks','sw',0,0,'When the minute flips (if sound is on)'],
  ['life_in_weeks.birthday','Birthday (life in weeks)','date'],
  ['ride_waits.park_id','Park for ride waits','park'],
  ['world_clocks','World clock cities','wcs'],
- ['planes.radius_km','Planes within','sel',{15:'15 km',25:'25 km',40:'40 km',60:'60 km'},0,'Around your weather location; from OpenSky Network'],['cards.rain_word','Word hidden in the rain','txt'],
- ['holidays.show','Holidays','sel',{all:'All holidays',federal:'Federal only',off:'Off'}]]],
-['Countdowns',[['countdowns','','cds']]],
-['Motion sensor',[
+ ['planes.radius_km','Planes within','sel',{15:'15 km',25:'25 km',40:'40 km',60:'60 km'},0,'Around your weather location; from OpenSky Network'],
+ ['holidays.show','Holidays','sel',{all:'All holidays',federal:'Federal only',off:'Off'}]]]];
+// on System: accounts, the motion sensor's options, the panel, updates
+const SYS={acct:[
+ ['yahoo.client_id','Yahoo: client ID','txl',0,0,'From your app at developer.yahoo.com/apps'],
+ ['yahoo.client_secret','Yahoo: client secret','txl'],
+ ['yahoo.redirect_uri','Yahoo: redirect URI','txl',0,0,'Exactly as on your Yahoo app, e.g. https://localhost:8080'],
+ ['yahoo.refresh_token','Yahoo: sign-in token','txl',0,0,'Run tools/yahoo_auth.py on your computer; it fills this in'],
+ ['yahoo.team_key','Yahoo: team key','txl',0,0,'e.g. 461.l.12345.t.3 (the sign-in script lists your teams)'],
+ ['drive_time.tomtom_key','TomTom key (drive time)','txl',0,0,'Free at developer.tomtom.com (2,500 checks a day)'],
+ ['update_password','Firmware upload password','txl',0,0,'For Upload a file (user admin). Change it from the default pixelpressbox: anyone on your WiFi could install firmware']],
+ motf:[
  ['motion.mount','Where it is mounted','sel',{panel:'On the LED panel',fin:'On the back cover'}],
  ['motion.orientation','Screen direction','sel',{auto:'Automatic',landscape:'Always wide',portrait:'Always tall'}],
  ['motion.taps','Tap the case to change screens','sw'],
- ['motion.tap_force','Tap strength needed','sel',{verylight:'Very light',light:'Light',firm:'Firm (hard knock)'}],['motion.flat_sleep','Screen off when lying flat','sw',0,0,'Only after calibrating under System'],
- ['motion.mirror','Flip left and right','sw',0,0,'If tall mode shows upside down'],['motion.pitch_invert','Flip lean in games','sw']]],
-['Updates & display panel',[
- ['auto_update.enabled','Update automatically','sw'],['auto_update.hour','Check at','sel',H],
- ['update_password','Firmware upload password','txl',0,0,'For Upload a file (user admin). Change it from the default pixelpressbox: anyone on your WiFi could install firmware'],
+ ['motion.tap_force','Tap strength needed','sel',{verylight:'Very light',light:'Light',firm:'Firm (hard knock)'}],['motion.flat_sleep','Screen off when lying flat','sw',0,0,'Only after calibrating'],
+ ['motion.mirror','Flip left and right','sw',0,0,'If tall mode shows upside down'],['motion.pitch_invert','Flip lean in games','sw']],
+ panf:[
  ['panel.driver','Panel chip','sel',{SHIFTREG:'Standard',FM6126A:'FM6126A',ICN2038S:'ICN2038S',FM6124:'FM6124',MBI5124:'MBI5124'},0,'Change only if the screen is blank or garbled'],
  ['panel.flip','Turn the picture upside down','sw',0,0,'If the LED panel is installed the other way up'],
- ['panel.swap_green_blue','Swap green and blue','sw']]]];
+ ['panel.swap_green_blue','Swap green and blue','sw']],
+ updf:[['auto_update.enabled','Update automatically','sw'],['auto_update.hour','Check at','sel',H]]};
+// every screen: [settings key, name, the card's key on the clock ('' = several, e.g. one per game), what it is]
+const SCR=[
+ ['Clocks',[['nixie_clock','Nixie','nixie'],['big_clock','Big digits','bigclock'],['word_clock','Words','wordclock'],['tetris_clock','Tetris','tetris'],['portrait_clock','Tall clock (standing up)',''],['binary_clock','Binary','binary'],['sun_clock','Sun arc','sunarc'],['city_clock','City skyline','city'],['world_clock','World clock','world'],['sand_clock','Sand','sand'],['split_flap_clock','Split-flap','flap'],['dials_clock','Analog + dials','dials'],['terminal_clock','Terminal','terminal'],['slot_clock','Slot machine','slots'],['life_in_weeks','Life in weeks','weeks']]],
+ ['Info',[['weather_details','Weather','wx'],['sun_moon','Sun & moon','sunmoon'],['date_progress','Year progress','progress'],['on_this_day','On this day','history'],['word_of_the_day','Word of the day','word'],['dad_jokes','Dad jokes','joke'],['trivia','Trivia','trivia'],['facts_quotes','Facts & quotes','fact'],['billboard','Billboard #1s','billboard'],['national_day','National day','natday'],['hacker_news','Hacker News','hn'],['surf','Surf report','surf'],['iss_map','Space station','iss'],['planets','Planets','planets'],['launches','Rocket launches','launch'],['ride_waits','Ride waits','waits'],['stocks','Stocks',''],['drive_time','Drive time','drive'],['powerball','Powerball','powerball'],['news_alerts','News alerts list','news']]],
+ ['Sports',[['win_probability','Win probability',''],['top_performers','Top performers',''],['next_game','Next game',''],['golf','Golf leaderboard','golf'],['fantasy_points','Fantasy points','fpts'],['yahoo_matchup','Yahoo matchup',''],['yahoo_scoreboard','Yahoo league scores',''],['yahoo_standings','Yahoo standings','ystand'],['last_play','Last play',''],['playoff_race','Playoff race',''],['fly_the_w','Win flag','flyw'],['pickem',"Pick'em",'']]],
+ ['Fun',[['pet','Pixel pet','pet'],['robot_eyes','Robot eyes','eyes'],['fortune_ball','Fortune ball (shake)','fortune'],['party_tools','Dice, coin & spinner (shake)','party'],['maze','Maze','maze']]],
+ ['Ambient',[['fireplace','Fireplace','fire'],['digital_rain','Digital rain','rain'],['aquarium','Aquarium','aquarium'],['bouncing_logo','Bouncing logo','bounce'],['snake','Snake','snake'],['breakout','Breakout','breakout'],['double_pendulum','Pendulum','pendulum'],['newtons_cradle',"Newton's cradle",'cradle'],['water','Water','water'],['images','My pictures','images'],['beer','Beer glass (standing up)',''],['hourglass','Hourglass (standing up)',''],['lava_lamp','Lava lamp (standing up)',''],['game_of_life','Game of Life','life'],['visualizer','Sound visualizer','visualizer'],['noise_meter','Noise meter','noise'],['planes','Planes overhead','planes']]]];
+// built-in timing (src/playlist.cpp DEFAULTS); the rest come round normally
+const USUAL={fire:'winter evenings',snake:'not in work hours',breakout:'not in work hours',bounce:'not in work hours',eyes:'not in work hours',fortune:'not in work hours',party:'not in work hours',maze:'not in work hours',slots:'not in work hours'};
+const WHEN={'':'Usual',often:'More often',evening:'Evenings only',offwork:'Not in work hours',always:'Any time'};
+function whenOf(k){const r=(cfg.rotation||{})[k];if(!r)return'';if(r.weight==2)return'often';if(r.from==17)return'evening';if(r.at_work===false)return'offwork';if(r.from===0)return'always';return''}
+function setWhen(k,v){const r=Object.assign({},cfg.rotation||{});delete r[k];
+ const m={often:{weight:2},evening:{from:17,to:23},offwork:{at_work:false},always:{from:0,to:24,months:[1,2,3,4,5,6,7,8,9,10,11,12],at_work:true}}[v];
+ if(m)r[k]=m;set('rotation',r)}
 const get=p=>p.split('.').reduce((o,k)=>o==null?o:o[k],cfg);
 const put=(p,v)=>{const k=p.split('.'),l=k.pop();let o=cfg;k.forEach(x=>{if(typeof o[x]!='object'||o[x]==null)o[x]={};o=o[x]});o[l]=v};
 const set=(p,v)=>{put(p,v);dirty()};
-const dirty=()=>{$('bar').style.display=tab==2?'block':'none';$('sv').dataset.d=1};
+const dirty=()=>{$('sv').dataset.d=1;bar()};
 function sw(on,fn,label){const i=E('input',{type:'checkbox',checked:!!on});i.setAttribute('aria-label',label);i.onchange=()=>fn(i.checked);return E('label',{className:'sw'},i,E('i'))}
 function row(label,hint,ctl){const s=E('span',{},label);if(hint)s.append(E('small',{},hint));return E('div',{className:'f'},s,ctl)}
 function field(d){const[p,label,t,a,b,hint]=d,v=get(p);
@@ -345,23 +380,65 @@ function listEd(p,blank,cells,addText,note){const w=E('div');const draw=()=>{w.t
  l.forEach((r,i)=>{const x=E('button',{textContent:'×',title:'Remove'});x.setAttribute('aria-label','Remove');x.onclick=()=>{const n=l.slice();n.splice(i,1);set(p,n);draw()};
   w.append(E('div',{className:'rowl'},...cells(r,i,(k,v)=>{const n=l.slice();n[i]=Object.assign({},r,{[k]:v});set(p,n);r=n[i]}),x))});
  const a=E('button',{textContent:addText});a.style.margin='6px 0 10px';a.onclick=()=>{set(p,l.concat([blank()]));draw()};w.append(a);if(note)w.append(E('p',{className:'mut'},note))};draw();return w}
+
+// ---- settings: grouped, collapsible, searchable
 function build(){const f=$('form');f.textContent='';S.forEach(([name,fs],n)=>{const d=E('details',{className:'card',open:n==0},E('summary',{},name)),i=E('div',{className:'in'});
- fs.forEach(x=>i.append(field(x)));d.append(i);f.append(d)});$('raw').value=JSON.stringify(cfg,null,1)}
-function loadCfg(){return fetch('/config').then(r=>r.json()).then(c=>{cfg=c;build()}).catch(()=>{$('form').innerHTML='<div class="card mut">The settings file on the card could not be read. Fix it under System, Edit the settings file.</div>';fetch('/config').then(r=>r.text()).then(t=>$('raw').value=t)})}
+ fs.forEach(x=>{let el=field(x);if(['fpts','pick','stk','cds'].includes(x[2]))el=E('div',{},E('div',{className:'sub'},x[1]),el);
+  el.dataset.q=(name+' '+x[1]+' '+(x[5]||'')).toLowerCase();i.append(el)});d.append(i);f.append(d)});
+ for(const id in SYS){const c=$(id);c.textContent='';SYS[id].forEach(x=>c.append(field(x)))}
+ $('raw').value=JSON.stringify(cfg,null,1);screens();find()}
+function find(){const q=$('fq').value.trim().toLowerCase();document.querySelectorAll('#form details').forEach((d,n)=>{let any=0;
+ d.querySelectorAll('.in>*').forEach(el=>{const hit=!q||(el.dataset.q||'').includes(q)||(el.textContent||'').toLowerCase().includes(q);el.classList.toggle('hide',!hit);any|=hit});
+ d.classList.toggle('hide',!any);if(q)d.open=any;else d.open=n==0})}
+$('fq').oninput=find;
+// ---- screens: on/off, when, show now
+let onClock=[];
+function screens(){const w=$('scr');if(!cfg)return;w.textContent='';const q=$('sq').value.trim().toLowerCase();
+ SCR.forEach(([grp,list])=>{const rows=list.filter(([k,n])=>!q||n.toLowerCase().includes(q)||grp.toLowerCase().includes(q));if(!rows.length)return;
+  w.append(E('div',{className:'lbl'},grp));
+  rows.forEach(([k,n,ck])=>{const on=get('cards.'+k)!==false,sp=E('span',{},n);
+   if(ck&&USUAL[ck])sp.append(E('small',{},'Usually '+USUAL[ck]));
+   const r=E('div',{className:'sr'},sp);
+   if(ck&&on&&(grp=='Ambient'||grp=='Fun'||grp=='Clocks')){const s=E('select');s.setAttribute('aria-label','When '+n+' comes round');
+    for(const v in WHEN)s.append(E('option',{value:v,textContent:WHEN[v],selected:whenOf(ck)==v}));s.onchange=()=>setWhen(ck,s.value);r.append(s)}
+   if(ck&&onClock.includes(ck)){const b=E('button',{className:'s',textContent:'Show'});b.onclick=()=>{go('/jump?k='+encodeURIComponent(ck));toast(n+' on the clock now')};r.append(b)}
+   r.append(sw(on,x=>{set('cards.'+k,x);screens()},n));w.append(r)})});
+ if(!w.childNodes.length)w.append(E('p',{className:'mut'},'No screen called that.'))}
+$('sq').oninput=screens;
+// ---- save: live when only screens / night / clock changed, else the clock restarts
+function bar(){$('bar').style.display=tab>0&&$('sv').dataset.d?'block':'none'}
+function toast(t){$('st').textContent=t;clearTimeout(toast.t);toast.t=setTimeout(status,4000)}
 function save(text){$('sv').disabled=$('rs').disabled=true;return fetch('/save',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'cfg='+encodeURIComponent(text)})
- .then(r=>{if(!r.ok)throw 0;$('st').textContent='Saved. The clock is restarting...';$('bar').style.display='none';delete $('sv').dataset.d;setTimeout(()=>location.reload(),9000)})
+ .then(r=>r.ok?r.text():Promise.reject()).then(t=>{delete $('sv').dataset.d;bar();$('sv').disabled=$('rs').disabled=false;
+  if(t=='applied'){toast('Saved. The clock has it now.');try{cfg=JSON.parse(text)}catch(e){};$('raw').value=JSON.stringify(cfg,null,1)}
+  else{toast('Saved. The clock is restarting...');setTimeout(()=>location.reload(),9000)}})
  .catch(()=>{alert('Not saved. Check the settings and try again.');$('sv').disabled=$('rs').disabled=false})}
 $('sv').onclick=()=>save(JSON.stringify(cfg,null,1));
 $('rs').onclick=()=>{try{JSON.parse($('raw').value)}catch(e){alert('That file has a mistake in it: '+e.message);return}save($('raw').value)};
+function loadCfg(){return fetch('/config').then(r=>r.json()).then(c=>{cfg=c;build()}).catch(()=>{$('form').innerHTML='<div class="card mut">The settings file on the card could not be read. Fix it under System, Edit the settings file.</div>';fetch('/config').then(r=>r.text()).then(t=>$('raw').value=t)})}
 const go=u=>fetch(u).then(()=>setTimeout(status,600));
 document.addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(!b)return;
  if(b.dataset.go=='/restart'&&!confirm('Restart the clock?'))return;go(b.dataset.go).then(()=>{if(b.dataset.go.startsWith('/todo'))todo()})});
 document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{tab=i;document.querySelectorAll('nav button').forEach((x,j)=>x.classList.toggle('on',i==j));
- document.querySelectorAll('section').forEach((x,j)=>x.classList.toggle('on',i==j));$('bar').style.display=i==2&&$('sv').dataset.d?'block':'none';scrollTo(0,0);if(i==1)todo();if(i==3){wifi();mot()}});
+ document.querySelectorAll('section').forEach((x,j)=>x.classList.toggle('on',i==j));bar();scrollTo(0,0);if(i==0)todo();if(i==3){wifi();mot()}});
+// ---- the live panel: the clock's last frame, a few times a second while this tab is open
+const cv=$('cv'),cx=cv.getContext('2d');let frameBusy=0,lastNo='';
+function frame(){if(tab!=0||document.hidden||frameBusy)return;frameBusy=1;
+ fetch('/frame').then(r=>{if(!r.ok)throw 0;const sz=(r.headers.get('X-Size')||'64x32').split('x').map(Number),no=r.headers.get('X-Frame');return r.arrayBuffer().then(b=>[b,sz,no])})
+ .then(([b,[w,h],no])=>{frameBusy=0;if(no&&no==lastNo)return;lastNo=no;const px=new Uint16Array(b),P=6;
+  if(cv.width!=w*P||cv.height!=h*P){cv.width=w*P;cv.height=h*P;cv.classList.toggle('tall',h>w)}
+  cx.fillStyle='#050608';cx.fillRect(0,0,cv.width,cv.height);
+  for(let i=0;i<w*h&&i<px.length;i++){const c=px[i],x=i%w,y=(i/w)|0;const r=(c>>11)*255/31|0,g=((c>>5)&63)*255/63|0,bl=(c&31)*255/31|0;
+   cx.fillStyle=c?'rgb('+r+','+g+','+bl+')':'#15171c';cx.beginPath();cx.arc(x*P+P/2,y*P+P/2,P*.42,0,7);cx.fill()}})
+ .catch(()=>{frameBusy=0;$('cvh').textContent='The picture of the panel is not available.'})}
+setInterval(frame,300);
+let hold=0,held=0;const pv=$('pv');
+pv.addEventListener('pointerdown',()=>{held=0;hold=setTimeout(()=>{held=1;go('/pin?k=__current__');toast('Keeping this screen on.')},600)});
+pv.addEventListener('pointerup',()=>{clearTimeout(hold);if(!held)go('/next').then(()=>setTimeout(frame,400))});
+pv.addEventListener('pointerleave',()=>{clearTimeout(hold);held=1});pv.addEventListener('pointercancel',()=>{clearTimeout(hold);held=1});pv.addEventListener('contextmenu',e=>e.preventDefault());
 ['Dodger','TiltyBird','MarbleRun','Catch','Breakout','Racer','Balance','Pong','Simon','Lander','Reaction','Blockfall (stand it up)'].forEach((g,i)=>$('games').append(E('button',{textContent:g,onclick:()=>go('/game?g='+i)})));
 let sandS=60;const sandShow=()=>{$('sv5').textContent=Math.floor(sandS/60)+':'+String(sandS%60).padStart(2,'0')};
 $('sm').onclick=()=>{sandS=Math.max(15,sandS-15);sandShow()};$('sp').onclick=()=>{sandS=Math.min(5940,sandS+15);sandShow()};$('ss').onclick=()=>go('/sand?s='+sandS);sandShow();
-$('pin').onchange=function(){go('/pin?k='+encodeURIComponent(this.value))};
 function todo(){fetch('/todo').then(r=>r.json()).then(l=>{const u=$('tl');u.textContent='';l.forEach((x,i)=>{
  if(x.source==='microsoft'){u.append(E('li',{},E('span',{},'MS To Do · '+x.t)));return}
  const c=E('input',{type:'checkbox',checked:!!x.d});c.setAttribute('aria-label','Done');c.onchange=()=>fetch('/todo/done?i='+i).then(todo);
@@ -369,11 +446,10 @@ function todo(){fetch('/todo').then(r=>r.json()).then(l=>{const u=$('tl');u.text
  if(!l.length)u.append(E('li',{className:'mut'},'Nothing yet'))})}
 $('tf').onsubmit=e=>{e.preventDefault();const v=$('nt').value.trim();if(v)fetch('/todo/add?t='+encodeURIComponent(v)).then(()=>{$('nt').value='';todo()})};
 function status(){fetch('/status').then(r=>r.json()).then(s=>{$('st').textContent=s.line||'Connected';$('ms').textContent=s.ms||'';if(!upd)$('fw').textContent='Version '+s.fw+(s.boot?' | Running '+(s.up_min<120?s.up_min+' min':Math.floor(s.up_min/60)+' h')+', last start: '+s.boot:'')}).catch(()=>{$('st').textContent='Clock not reachable'});
- fetch('/cards').then(r=>r.json()).then(c=>{const p=$('pin');if(document.activeElement===p)return;p.textContent='';p.append(E('option',{value:'',textContent:'Rotate through everything'}));
-  c.cards.forEach(x=>p.append(E('option',{value:x.k,textContent:'Only: '+x.l,selected:x.k==c.pinned})));
-  const pc=c.cards.find(x=>x.k==c.pinned),pn=$('pn');pn.style.display=c.pinned?'':'none';
-  pn.textContent=c.pinned?'The clock is staying on '+(pc?pc.l:c.pinned)+'. Tap Rotate all to see the other screens.':''}).catch(()=>{});drv()}
-function drv(){fetch('/drive').then(r=>r.json()).then(d=>{const v=$('dv'),to=(d.label||'drive').toLowerCase();
+ fetch('/cards').then(r=>r.json()).then(c=>{const keys=c.cards.map(x=>x.k);if(keys.join()!=onClock.join()){onClock=keys;if(tab==1&&document.activeElement.tagName!='SELECT')screens()}
+  const pc=c.cards.find(x=>x.k==c.pinned);$('pn').style.display=c.pinned?'':'none';$('pnt').textContent=c.pinned?'Staying on '+(pc?pc.l:c.pinned):'';
+  $('keep').classList.toggle('on',!!c.pinned)}).catch(()=>{});drv()}
+function drv(){fetch('/drive').then(r=>r.json()).then(d=>{const v=$('dv'),to=(d.label||'drive').toLowerCase(),on=d.ok||(cfg&&get('drive_time.address'));$('dc').classList.toggle('hide',!on);
  if(d.ok){const m=Math.round((Date.now()/1e3-d.at)/60);v.className='';v.textContent=d.minutes+' min to '+to+(d.delay>0?' (+'+d.delay+' traffic)':', clear roads')+' · '+d.miles+' mi · '+(m<1?'just now':m+' min ago')}
  else{v.className='mut';v.textContent=d.status||'No drive time yet.'}}).catch(()=>{})}
 $('dr').onclick=()=>{$('dv').textContent='Asking TomTom...';fetch('/drive?refresh=1').then(()=>setTimeout(drv,5000))};
@@ -393,5 +469,7 @@ let upd=0;$('cu').onclick=()=>{const b=$('cu'),f=$('fw');upd=1;b.disabled=true;f
   if(/Up to date|failed|off/.test(s.fw))done()}).catch(()=>{if(n>3)f.textContent='Restarting with the new version. Reload in a moment.'});if(n>150)done()},2000)};
 fetch('/sounds').then(r=>r.json()).then(l=>{if(!l.length)return;const s=$('snd');s.textContent='';l.forEach(n=>s.append(E('button',{textContent:n,onclick:()=>fetch('/test?s='+encodeURIComponent(n))})))}).catch(()=>{});
 addEventListener('beforeunload',e=>{if($('sv').dataset.d)e.preventDefault()});
-loadCfg();todo();status();wifi();setInterval(status,5000);
+document.addEventListener('visibilitychange',frame);
+loadCfg().then(()=>{const t=['#home','#screens','#settings','#system'].indexOf(location.hash);if(t>0)document.querySelectorAll('nav button')[t].click()});
+todo();status();wifi();setInterval(status,5000);frame();
 </script></body></html>)HTML";

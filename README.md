@@ -73,13 +73,17 @@ board's own memory, not on the SD card.
 
 ## 4. Settings from your phone
 Open **http://pixelpressbox.local** (same WiFi). The page has four tabs along the bottom:
-- **Remote:** pick or pin the screen, Next, favorites only, focus timer, busy light, games, test each sound.
-- **To-do:** add, tick off and clear to-dos.
-- **Settings:** the everyday options as dropdowns, switches and sliders (clock face, time zone, brightness, night
-  dimming, teams, which screens rotate, countdowns, sound, motion sensor...). Change what you like, then
-  **Save & restart**. Settings the page doesn't show are left exactly as they were.
-- **System:** WiFi networks, Outlook sign-in, firmware updates, restart, and **Edit the settings file** for the
-  rarely changed options in the table below (the raw config.json).
+- **Home:** a live picture of the panel (tap it for the next screen, hold it to keep that screen on), Next / Keep
+  this / Favorites, the focus timer, the busy light, your to-do list and (once set up) drive time.
+- **Screens:** every screen with an on/off switch, a search box, **Show** to put it on the clock now, and for
+  clocks, fun and ambient screens a **when** choice (Usual / More often / Evenings only / Not in work hours / Any
+  time). Below that: the games, the sand timer and the sound tests.
+- **Settings:** searchable, in groups (Clock & display, Night, Weather, Sports & fantasy, Work & focus, Sound,
+  Screen extras). Press **Save**: screens, brightness, night, clock and volume changes reach the clock at once;
+  anything else (time zone, leagues, sound on/off...) restarts it.
+- **System:** WiFi networks, Outlook sign-in, accounts & keys (Yahoo, TomTom, upload password), motion sensor,
+  display panel, firmware updates, restart, and **Edit the settings file** for the rarely changed options in the
+  table below (the raw config.json). Links straight to a tab: `#screens`, `#settings`, `#system`.
 To try the page on a computer without the clock: `python3 tools/preview_page.py`, then open http://localhost:8377.
 
 | Setting | What it does |
@@ -88,7 +92,9 @@ To try the page on a computer without the clock: `python3 tools/preview_page.py`
 | `show_all` | Leagues where every game rotates in (`nfl: true`) |
 | `celebrate` | Flash + sound on scores (NBA off by default — it'd never stop) |
 | `fantasy_players` | Players whose live stat lines scroll by |
-| `night` | Dim hours/brightness. `sound.quiet_at_night` mutes the clock's own sounds then (they also stay quiet during meetings and calls) |
+| `night` | `mode`: `sun` (default) dims over 30 minutes after sunset (+ `offset_min`) and comes back at sunrise; `hours` uses `start`/`end`. `start`/`end` are also the quiet hours, when the clock face shows the time alone. `brightness` at night, `warm` shifts colours warm. `sound.quiet_at_night` mutes the clock's own sounds then (they also stay quiet during meetings and calls) |
+| `rotation` | When screens come round: `{"fire": {"weight": 2, "from": 17, "to": 23, "months": [11,12,1,2], "at_work": false}}`. Built in: fireplace on winter evenings (twice as often in December), toys and games not on weekdays 9-5. Filler screens step aside while a favourite team is live or a meeting starts within 10 minutes |
+| `display.transitions` | `fade` (default), `slide` or `off` between screens; the clock's minute rolls |
 | `sound.volume` | 0–21 |
 | `timezone` | POSIX TZ string; Pacific is `PST8PDT,M3.2.0,M11.1.0` |
 | `panel.driver` | `SHIFTREG` (Seengreat default). **Blank/garbled/dim?** try `FM6126A`, then `ICN2038S` |
@@ -110,7 +116,7 @@ The clock is the home screen; other cards come and go, and the clock returns aft
 
 | Card | What it shows | Setup |
 |---|---|---|
-| Clock | Time, day/date, weather icon + temperature. Bottom-left turns into **MTG 18M** (yellow, red under 5 min) when a meeting is within an hour | `weather.lat` / `lon` (example is Los Angeles; set yours), `units` F or C |
+| Clock | Time, weather icon + temperature (blue when cold, orange when hot). The bottom line shows what matters now, the top two items and the date taking turns: **MTG 18M** (alone, red under 5 min), a Teams call, a favourite's live score, rain / UV / air-quality warnings, countdowns and holidays this week, then the part of the day: high/low and first meeting in the morning, the next meeting by day, sunset then tomorrow's first meeting in the evening, and to-dos. Quiet hours (night start to end): the time alone | `weather.lat` / `lon` (example is Los Angeles; set yours), `units` F or C |
 | Busy light | Red frame around the clock and meeting cards while you're in a busy meeting (tentative doesn't count). Override from the phone | `outlook.busy_light` |
 | Meetings | "NOW" with time left, or "IN 18M" / start time for the next one, subject scrolling | Outlook sign-in (below) |
 | Meeting chime | Chime + flashing "MEETING IN 2M" | `outlook.chime_minutes` (0 = off) |

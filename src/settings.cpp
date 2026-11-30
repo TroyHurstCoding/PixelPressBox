@@ -27,6 +27,8 @@ static void leagueFlags(JsonVariantConst v, std::vector<String> &out) {
     if (kv.value().as<bool>()) out.push_back(kv.key().c_str());
 }
 
+static void parseSettings(JsonDocument &d, Settings &c);
+
 bool loadSettings(const char *path) {
   File f = SD.open(path);
   if (!f) {
@@ -41,7 +43,64 @@ bool loadSettings(const char *path) {
     Serial.printf("[cfg] config.json error: %s\n", err.c_str());
     return false;
   }
+  parseSettings(d, CFG);
+  return true;
+}
+
+// The parts of the settings file that can change while the clock runs: what's on screen and when. Everything
+// else (WiFi, accounts, leagues, panel, time zone...) is read by the network task too and needs a restart.
+static const char *const LIVE_KEYS[] = {"brightness", "night", "display", "twelve_hour", "clock", "card_dwell",
+                                        "countdowns", "holidays", "rotation", "focus", "cards"};
+static bool liveKey(const char *k) {
+  for (const char *l : LIVE_KEYS)
+    if (!strcmp(k, l)) return true;
+  return false;
+}
+bool settingsLiveOnly(const JsonDocument &oldDoc, const JsonDocument &newDoc) {
+  JsonObjectConst o = oldDoc.as<JsonObjectConst>(), n = newDoc.as<JsonObjectConst>();
+  auto same = [](JsonVariantConst a, JsonVariantConst b) {
+    String sa, sb;
+    serializeJson(a, sa);
+    serializeJson(b, sb);
+    return sa == sb;
+  };
+  for (JsonPairConst kv : n) {
+    const char *k = kv.key().c_str();
+    if (same(kv.value(), o[k])) continue;
+    if (!strcmp(k, "sound")) {  // volume and quiet-at-night apply live; turning sound on/off needs a restart
+      for (JsonPairConst s : kv.value().as<JsonObjectConst>())
+        if (strcmp(s.key().c_str(), "volume") && strcmp(s.key().c_str(), "quiet_at_night") &&
+            !same(s.value(), o["sound"][s.key().c_str()]))
+          return false;
+      continue;
+    }
+    if (!liveKey(k)) return false;
+  }
+  for (JsonPairConst kv : o)  // a key removed altogether
+    if (n[kv.key().c_str()].isNull() && !liveKey(kv.key().c_str())) return false;
+  return true;
+}
+
+void applySettingsLive(JsonDocument &d) {
+  Settings t = CFG;  // parse onto a copy, then take over only the live parts
+  parseSettings(d, t);
   Settings &c = CFG;
+#define TAKE(f) c.f = t.f;
+  PPB_CARD_FLAGS(TAKE)
+#undef TAKE
+  c.brightness = t.brightness, c.nightStart = t.nightStart, c.nightEnd = t.nightEnd;
+  c.nightBrightness = t.nightBrightness, c.nightMode = t.nightMode, c.nightOffsetMin = t.nightOffsetMin;
+  c.nightWarm = t.nightWarm, c.transitions = t.transitions, c.twelveHour = t.twelveHour;
+  c.clockDwell = t.clockDwell, c.clockEvery = t.clockEvery, c.cardDwell = t.cardDwell;
+  c.clockStyle = t.clockStyle, c.portraitClockStyle = t.portraitClockStyle;
+  c.countdowns = t.countdowns, c.holidays = t.holidays, c.holidayCountdownDays = t.holidayCountdownDays;
+  c.holidaySkip = t.holidaySkip, c.rotation = t.rotation;
+  c.focusMinutes = t.focusMinutes, c.breakMinutes = t.breakMinutes;
+  c.rainWord = t.rainWord, c.bounceText = t.bounceText;
+  c.volume = t.volume, c.quietAtNight = t.quietAtNight;
+}
+
+static void parseSettings(JsonDocument &d, Settings &c) {
   strList(d["leagues"], c.leagues);
   c.favorites.clear();
   for (JsonPairConst kv : d["favorites"].as<JsonObjectConst>())
@@ -72,6 +131,22 @@ bool loadSettings(const char *path) {
   c.nightStart = d["night"]["start"] | c.nightStart;
   c.nightEnd = d["night"]["end"] | c.nightEnd;
   c.nightBrightness = d["night"]["brightness"] | c.nightBrightness;
+  c.nightMode = d["night"]["mode"] | c.nightMode.c_str();
+  c.rotation.clear();
+  for (JsonPairConst kv : d["rotation"].as<JsonObjectConst>()) {
+    Settings::RotRule r;
+    JsonObjectConst o = kv.value();
+    r.weight = o["weight"] | -1;
+    r.from = o["from"] | -1;
+    r.to = o["to"] | -1;
+    if (o["at_work"].is<bool>()) r.atWork = o["at_work"].as<bool>() ? 1 : 0;
+    for (int m : o["months"].as<JsonArrayConst>())
+      if (m >= 1 && m <= 12) r.months |= 1 << (m - 1);
+    c.rotation[kv.key().c_str()] = r;
+  }
+  c.nightOffsetMin = d["night"]["offset_min"] | c.nightOffsetMin;
+  c.nightWarm = d["night"]["warm"] | c.nightWarm;
+  c.transitions = d["display"]["transitions"] | c.transitions.c_str();
 
   c.panelDriver = d["panel"]["driver"] | c.panelDriver.c_str();
   c.swapGreenBlue = d["panel"]["swap_green_blue"] | c.swapGreenBlue;
@@ -353,7 +428,6 @@ bool loadSettings(const char *path) {
   c.yRefresh = d["yahoo"]["refresh_token"] | "";
   c.yTeamKey = d["yahoo"]["team_key"] | "";
   c.yRedirect = d["yahoo"]["redirect_uri"] | "oob";
-  return true;
 }
 
 String readConfigText(const char *path) {

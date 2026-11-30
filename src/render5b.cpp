@@ -65,7 +65,7 @@ static void eyeDraw(int cx, int cy, float hw, float hh, float R, float top, floa
         continue;
       }
       float t = (fy - yt) / std::max(1.0f, yb - yt);
-      uint32_t col = mix(0xC8FFFF, 0x40C8E4, t * t * 0.9f + 0.1f * t);
+      uint32_t col = mix(0xA0E4F0, 0x3098C0, t * t * 0.9f + 0.1f * t);  // softer white: half the panel is eye
       float ddx = x + 0.5f - (cx + ix), ddy = y + 0.5f - (cy + iy);
       float d = sqrtf(ddx * ddx + ddy * ddy);
       if (heart) {

@@ -82,7 +82,9 @@
   "timezone": "PST8PDT,M3.2.0,M11.1.0",
   "twelve_hour": true,
   "brightness": 160,
-  "night": { "start": 23, "end": 7, "brightness": 25 },
+  "night": { "mode": "sun", "offset_min": 30, "start": 23, "end": 7, "brightness": 25, "warm": true },
+  "display": { "transitions": "fade" },
+  "rotation": {},
 
   "panel": { "driver": "SHIFTREG", "flip": false, "swap_green_blue": false, "clk_phase": false },
   "sound": { "enabled": true, "volume": 15, "quiet_at_night": true },

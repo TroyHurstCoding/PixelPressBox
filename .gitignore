@@ -4,3 +4,4 @@ __pycache__/
 test/sim/out/
 tools/.yahoo_signin.json
 tools/.spotify_signin.json
+test/simnight/

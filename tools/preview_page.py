@@ -50,9 +50,27 @@ class H(BaseHTTPRequestHandler):
         if p == "/status":
             return self.out(json.dumps({"line": "Busy light: auto (free now) | Next meeting: Standup at 9:30A",
                                         "ms": "Not signed in", "fw": "preview | Up to date (preview)"}))
+        if p == "/frame":  # a sim frame of the clock, as the clock sends it (RGB565, little-endian)
+            import glob, random, struct
+            frames = sorted(glob.glob(os.path.join(ROOT, "test", "sim", "out", "0*.ppm"))) or [None]
+            f = frames[int(__import__("time").time() / 4) % len(frames)]
+            px = b"\0\0" * 2048
+            if f:
+                raw = open(f, "rb").read()
+                data = raw[raw.index(b"255\n") + 4:]
+                px = b"".join(struct.pack("<H", ((data[i] >> 3) << 11) | ((data[i + 1] >> 2) << 5) | (data[i + 2] >> 3))
+                              for i in range(0, 64 * 32 * 3, 3))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Size", "64x32")
+            self.send_header("X-Frame", os.path.basename(f or "x"))
+            self.send_header("Content-Length", str(len(px)))
+            self.end_headers()
+            return self.wfile.write(px)
         if p == "/cards":
             return self.out(json.dumps({"pinned": STATE["pin"], "cards": [
-                {"k": "clock", "l": "Clock"}, {"k": "nfl:1", "l": "LV @ KC (nfl)"}, {"k": "fire", "l": "Fireplace"}, {"k": "drive", "l": "Drive time"}]}))
+                {"k": "clock", "l": "Clock"}, {"k": "nfl:1", "l": "LV @ KC (nfl)"}, {"k": "fire", "l": "Fireplace"}, {"k": "drive", "l": "Drive time"},
+                {"k": "aquarium", "l": "Aquarium"}, {"k": "nixie", "l": "Nixie clock"}]}))
         if p == "/drive":  # a made-up route
             import time
             return self.out(json.dumps({"ok": True, "status": "", "label": "HOME", "to": "100 Main St, Burbank CA",
@@ -79,6 +97,8 @@ class H(BaseHTTPRequestHandler):
             return self.out(json.dumps({"current": STATE["wifi"][0] if STATE["wifi"] else "", "saved": STATE["wifi"]}))
         if p == "/wifi/del":
             STATE["wifi"] = [s for s in STATE["wifi"] if s != q.get("s")]
+        elif p == "/jump":
+            pass
         elif p == "/pin":
             STATE["pin"] = "clock" if q.get("k") == "__current__" else q.get("k", "")
         elif p == "/todo":
@@ -101,8 +121,16 @@ class H(BaseHTTPRequestHandler):
                 json.loads(q.get("cfg", ""))
             except ValueError:
                 return self.out("Not saved: that isn't valid JSON.", "text/plain", 400)
+            # same rule as the clock (settings.cpp settingsLiveOnly): screens / night / clock apply at once
+            old, new = json.loads(STATE["cfg"]), json.loads(q["cfg"])
+            live = {"brightness", "night", "display", "twelve_hour", "clock", "card_dwell", "countdowns", "holidays",
+                    "rotation", "focus", "cards"}
+            changed = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
+            snd = {k for k in set(old.get("sound", {})) | set(new.get("sound", {}))
+                   if old.get("sound", {}).get(k) != new.get("sound", {}).get(k)}
+            ok = all(k in live or (k == "sound" and snd <= {"volume", "quiet_at_night"}) for k in changed)
             STATE["cfg"] = q["cfg"]
-            return self.out("Saved. Restarting...", "text/plain")
+            return self.out("applied" if ok else "restart", "text/plain")
         if self.path == "/wifi/add":
             if not q.get("s"):
                 return self.out("bad", "text/plain", 400)

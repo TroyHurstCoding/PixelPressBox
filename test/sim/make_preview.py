@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Turn the simulator's 64x32 frames into one LED-look preview sheet: ../../screens_preview.png"""
+"""Turn the simulator's 64x32 frames into one LED-look preview sheet: ../../screens_preview.png
+Colours are shown as the panel gives them at day brightness (ledmodel.py: RGB565, CIE table, brightness 160)."""
 import glob, os
 from PIL import Image, ImageDraw, ImageFont
+from ledmodel import DAY, panel_image
 
 S = 7  # pixels per LED
 files = sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "out", "*.ppm")))
 cols = 3
 tiles = []
 for f in files:
-    im = Image.open(f).convert("RGB")
+    im = panel_image(Image.open(f).convert("RGB"), DAY)
     iw, ih = im.size
     t = Image.new("RGB", (64 * S, 32 * S), (12, 12, 12))
     if ih > iw:  # portrait screen: shrink the LED pitch so 64 rows fit the tile height
