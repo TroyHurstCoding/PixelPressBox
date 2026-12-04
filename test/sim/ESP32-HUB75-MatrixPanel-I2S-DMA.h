@@ -10,6 +10,7 @@ struct HUB75_I2S_CFG {
   HUB75_I2S_CFG(int, int, int, i2s_pins) {}
   shift_driver driver = SHIFTREG;
   bool clkphase = false, double_buff = false;
+  uint16_t min_refresh_rate = 60;
 };
 
 class MatrixPanel_I2S_DMA {

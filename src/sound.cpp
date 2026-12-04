@@ -450,10 +450,29 @@ static void playSynth(int id) {
   }
 }
 
+// The speaker amp is switched off after 5 s without sound (it draws power and hisses faintly while on) and back on
+// just before the next clip. The I2S output is silent by then (every clip ends with a fade to 0), so the switch
+// doesn't click.
+static bool ampOn = true;
+static void setAmp(bool on) {
+  if (on == ampOn) return;
+  ampOn = on;
+  digitalWrite(AMP_EN, on ? HIGH : LOW);
+  if (on) {  // let the amp settle on silence before the clip starts
+    memset(outBuf, 0, FADE * 4);
+    for (int i = 0; i < 4; i++) i2s.write((const uint8_t *)outBuf, FADE * 4);  // ~8 ms
+  }
+}
+
 static void audioTask(void *) {
   Path p;
   for (;;) {
-    xQueueReceive(requests, &p, portMAX_DELAY);  // sleeps until there is something to play
+    // sleeps until there is something to play (waking once after 5 s to switch the amp off)
+    if (xQueueReceive(requests, &p, ampOn ? pdMS_TO_TICKS(5000) : portMAX_DELAY) != pdTRUE) {
+      setAmp(false);
+      continue;
+    }
+    setAmp(true);
     if (p.s[0] == '#') {  // "#7": a synthesized game sound
       playSynth(atoi(p.s + 1));
       rs.tail();

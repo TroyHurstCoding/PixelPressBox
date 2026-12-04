@@ -138,3 +138,21 @@ Built as 2026.11.30-1238 and pushed to GitHub main (commit bbb1387); the clock c
 - Still to check on the clock: Yule Log browns and the nixie across the room at day and night brightness,
   TiltyBird, the sunset ramp, transitions' smoothness, `/frame` matching the panel, live save (the C++ rule
   itself was only exercised through the preview's copy of it).
+
+### M6. Screens cut off mid-act; maze shows the time (2026-12-03)
+
+Owner: some screens (the maze) switch to the next screen while still running; the maze should show the time.
+
+- Cause: every animated screen ran for a fixed time (`dwell`, maze 15 s) and was cut off wherever it was. A maze round took ~10.5 s, so the second maze was always cut off half-carved.
+- New `animHint` (`render5.h`): a screen reports `ANIM_BUSY` (stays past its time until done, at most 20 s more), `ANIM_DONE` (finished a whole act: leaves then if 60% of its time has passed) or `ANIM_FREE`. The three copies of the `animate` loop in `main.cpp` are now one `runAnim()`. Only the maze reports so far; other screens behave as before.
+- Maze: busy until the solved path has shown 1.5 s, done at the end of the 3.3 s hold. Each round ~9.8 s, so a 15 s screen shows one complete maze. The time (12/24 h setting) is built in as solid white 3x5-cell digits in the middle rows; the maze carves around them; the colon blinks. Set when each maze starts.
+- Sim (`sim5_b`) checks the busy/done sequence. Released in 2026.12.03-1743 (M7).
+
+### M7. Release 2026.12.03-1743: safe updates, idle mode, connection reuse, refresh rate (2026-12-03)
+
+- **Updates only move forward** (`autoupdate.cpp`): the clock installed any manifest version different from its own, so a manifest older than the clock would have rolled it back at 3 AM. Now it installs only a newer version (YYYY.MM.DD-HHMM compares as text). A deliberate rollback needs USB or a newer version number.
+- **E2** was already done in an earlier release: finished games' box scores and highlights are cached, not re-downloaded.
+- **E4 connection reuse** (`net.cpp`): `httpGetJson` keeps the last 3 hosts' TLS connections open (HTTP/1.1 keep-alive, idle limit 20 s), so back-to-back requests to ESPN / Yahoo / Graph skip the handshake. Chunked bodies are decoded (desktop-tested). A dropped kept connection is retried once on a fresh one. Only one task uses the pool at a time; others get a one-off HTTP/1.0 connection as before. POSTs unchanged.
+- **E9 idle**: the speaker amp (`AMP_EN`) switches off after 5 s without sound and back on (over ~8 ms of silence) before the next clip. While the screen is dark (lying flat, or night brightness 0) animations run at 4 fps, and after a minute dark the data refresh runs every 5 minutes instead of continuously, except while a favorite team is live. The audio task already slept on a queue (I2).
+- **M5 refresh rate**: new setting `panel.refresh` (default 120 Hz, was the library's 60), Settings > display panel > Refresh rate, takes effect after a restart. The flip waits less; very dim shades may look coarser - lower it if they do.
+- All desktop tests and sims pass; firmware 2,324,864 bytes. Pushed to GitHub main; the clock installs it overnight or with Check for update. **Not yet run on the clock**: check for a click when sounds start, dim colours at 120 Hz, and that data still updates normally.

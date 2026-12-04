@@ -416,6 +416,7 @@ struct Settings {
   String panelDriver = "SHIFTREG";         // SHIFTREG | FM6126A | ICN2038S | FM6124 | MBI5124
   bool swapGreenBlue = false;              // Adafruit #5036 panels need true
   bool clkPhase = false;
+  int panelRefresh = 120;                  // panel refresh rate floor, Hz (library default 60: the flip waited ~21 ms)
   bool panelFlip = false;                  // the LED panel is installed the other way up: turn every picture half a turn
 
   // sound

@@ -228,6 +228,18 @@ static uint8_t brightnessNow(time_t t) {
   return (uint8_t)lroundf(CFG.brightness + (CFG.nightBrightness - CFG.brightness) * n);
 }
 
+// Screen dark (lying flat, or night brightness 0): nobody can see it, so animations run at a few frames a second
+// and the network task only refreshes every 5 minutes (unless a favorite team is playing). Brightness goes
+// through here so the clock knows.
+static volatile bool screenDark = false;
+static volatile uint32_t darkSince = 0;
+static void setBrightness(uint8_t b) {
+  bool d = b == 0;
+  if (d && !screenDark) darkSince = millis();
+  screenDark = d;
+  displaySetBrightness(b);
+}
+
 // ------------------------------------------------------------------ waiting while staying responsive
 static void startFocus(int minutes, bool brk);
 static void stopFocus();
@@ -280,13 +292,13 @@ static int pumpInner(uint32_t ms) {
           if (!flatSince) flatSince = millis();
           if (!flatSleeping && millis() - flatSince > 2000) {
             flatSleeping = true;
-            displaySetBrightness(0);
+            setBrightness(0);
           }
         } else {
           flatSince = 0;
           if (flatSleeping) {
             flatSleeping = false;
-            displaySetBrightness(brightnessNow(nowUtc()));
+            setBrightness(brightnessNow(nowUtc()));
           }
         }
       }
@@ -1483,6 +1495,27 @@ static uint32_t animAt = 0;
 static int animResume(const Card *c) { return c->key == animKey && millis() - animAt < 2000 ? animFrame : 0; }
 static void animSave(const Card *c, int f) { animKey = c->key, animFrame = f, animAt = millis(); }
 
+// Runs an animated screen for its time. A screen that reports ANIM_BUSY (see render5.h) stays on until it's done,
+// up to 20 s longer; one that reports ANIM_DONE late in its time leaves then rather than start another round.
+static int runAnim(const Card *c, int frameMs, const std::function<void(int)> &draw) {
+  const uint32_t t0 = millis(), dwell = (uint32_t)c->dwell * 1000, cap = dwell + 20000;
+  int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
+  animHint = ANIM_FREE;
+  for (;; f++) {
+    draw(f);
+    int r = pumpFrame(frameMs);
+    if (r) {
+      animSave(c, f + 1);
+      return r;
+    }
+    uint32_t el = millis() - t0;
+    if (el >= cap || (el >= dwell && animHint != ANIM_BUSY) || (animHint == ANIM_DONE && el >= dwell * 6 / 10)) break;
+  }
+  animHint = ANIM_FREE;
+  animSave(c, f + 1);
+  return 0;
+}
+
 // listens for loud sounds while a screen that reacts to them is up (pet, robot eyes, aquarium)
 struct MicListen {
   bool on;
@@ -1493,20 +1526,7 @@ struct MicListen {
 
 static int showCard3(const Card *c) {
   const bool accel = motion().present;
-  auto animate = [&](int frameMs, std::function<void(int)> draw) {
-    uint32_t t0 = millis();
-    int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
-    for (; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
-      draw(f);
-      int r = pumpFrame(frameMs);
-      if (r) {
-        animSave(c, f + 1);
-        return r;
-      }
-    }
-    animSave(c, f);
-    return 0;
-  };
+  auto animate = [&](int frameMs, std::function<void(int)> draw) { return runAnim(c, frameMs, draw); };
   auto textPages = [&](const String &title, uint32_t tc, const String &right, uint32_t rc, const String &body) {
     std::vector<String> lines = wrapText(foldAscii(body), 10);
     int maxOff = std::max(0, (int)lines.size() * 8 - 21);
@@ -1646,20 +1666,7 @@ static NextGame nextGameFor(const String &key) {
 
 // batch 4 screens; -1 = not one of them
 static int showCard4(const Card *c) {
-  auto animate = [&](int frameMs, std::function<void(int)> draw) {
-    uint32_t t0 = millis();
-    int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
-    for (; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
-      draw(f);
-      int r = pumpFrame(frameMs);
-      if (r) {
-        animSave(c, f + 1);
-        return r;
-      }
-    }
-    animSave(c, f);
-    return 0;
-  };
+  auto animate = [&](int frameMs, std::function<void(int)> draw) { return runAnim(c, frameMs, draw); };
   switch (c->kind) {
     case CARD_BINARY: return animate(250, [&](int) { drawBinaryClock(nowUtc()); });
     case CARD_SUNARC: return animate(1000, [&](int) { drawSunArcClock(nowUtc(), CFG.lat, CFG.lon); });
@@ -1923,20 +1930,7 @@ static void runSand() {
 
 // batch 5 screens; -1 = not one of them
 static int showCard5(const Card *c) {
-  auto animate = [&](int frameMs, std::function<void(int)> draw) {
-    uint32_t t0 = millis();
-    int f = animResume(c);  // the same screen again straight away (pinned, or alone): carry on where it was
-    for (; millis() - t0 < (uint32_t)c->dwell * 1000; f++) {
-      draw(f);
-      int r = pumpFrame(frameMs);
-      if (r) {
-        animSave(c, f + 1);
-        return r;
-      }
-    }
-    animSave(c, f);
-    return 0;
-  };
+  auto animate = [&](int frameMs, std::function<void(int)> draw) { return runAnim(c, frameMs, draw); };
   auto scrollItem = [&](int minMs, int textW, std::function<void(int)> draw) {  // draw(x): x scrolls once
     int x = 64;
     uint32_t t0 = millis();
@@ -2366,6 +2360,7 @@ static bool quietNow() { return CFG.quietAtNight && isNight(nowUtc()); }
 // Animation pacing: wait only for what is left of the frame. Showing a frame (the flip) waits for the panel to
 // finish its current refresh, ~21 ms; waiting the whole frame time on top of that ran animations 35-40% slow.
 static int pumpFrame(uint32_t frameMs) {
+  if (screenDark) frameMs = std::max(frameMs, (uint32_t)250);  // dark: 4 frames a second is plenty
   uint32_t spent = millis() - lastPumpEnd;  // drawing + flip since pump() last returned
   return pump(spent < frameMs ? frameMs - spent : 1);
 }
@@ -2701,7 +2696,19 @@ static void netTask(void *) {
         webCheckUpdate = false;
         checkForUpdate();  // may restart the board
       }
-      refreshData();
+      // dark for over a minute: refresh every 5 minutes, unless a favorite team is playing (score alerts)
+      static uint32_t lastRefresh = 0;
+      bool favLive = false;
+      if (screenDark) {
+        Lock lock;  // the display side can add map entries too
+        for (auto &kv : games)
+          for (auto &g : kv.second) favLive |= g.state == 'i' && isFavoriteGame(g);
+      }
+      bool idle = screenDark && millis() - darkSince > 60000 && !favLive;
+      if (!idle || millis() - lastRefresh > 300000) {
+        refreshData();
+        lastRefresh = millis();
+      }
       autoUpdateTick(time(nullptr));  // may restart the board
     }
     vTaskDelay(pdMS_TO_TICKS(1000));
@@ -3039,7 +3046,7 @@ static void runGames(int start) {
 
 void loop() {
   time_t now = nowUtc();
-  displaySetBrightness(flatSleeping ? 0 : brightnessNow(now));
+  setBrightness(flatSleeping ? 0 : brightnessNow(now));
   soundSetVolume(CFG.volume);
 
   // WiFi dropped: keep showing screens (the clock still knows the time and has the last data) while it

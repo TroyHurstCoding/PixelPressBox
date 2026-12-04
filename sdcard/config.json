@@ -86,7 +86,7 @@
   "display": { "transitions": "fade" },
   "rotation": {},
 
-  "panel": { "driver": "SHIFTREG", "flip": false, "swap_green_blue": false, "clk_phase": false },
+  "panel": { "driver": "SHIFTREG", "flip": false, "refresh": 120, "swap_green_blue": false, "clk_phase": false },
   "sound": { "enabled": true, "volume": 15, "quiet_at_night": true },
 
   "yahoo": { "client_id": "", "client_secret": "", "refresh_token": "", "team_key": "" }

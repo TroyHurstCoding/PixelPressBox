@@ -131,6 +131,21 @@ int main() {
     dump("B5_maze_trace");
     for (; f < 260; f++) drawMaze(f);
     dump("B5_maze_solved");
+    // busy until the solved maze has shown a moment, then free, then done once at the end of the hold
+    int firstFree = -1, doneAt = -1;
+    for (f = 0; f < 1000 && doneAt < 0; f++) {
+      drawMaze(f);
+      if (animHint != ANIM_BUSY && firstFree < 0) firstFree = f;
+      if (animHint == ANIM_DONE) doneAt = f;
+      if (firstFree >= 0 && animHint == ANIM_BUSY) { puts("FAIL: maze busy again before done"); return 1; }
+    }
+    printf("maze: busy for %d frames (%.1f s), whole round %d frames (%.1f s)\n", firstFree, firstFree / 30.0, doneAt,
+           doneAt / 30.0);
+    if (firstFree < 0 || doneAt < 0) { puts("FAIL: maze never finished"); return 1; }
+    drawMaze(f++);
+    if (animHint != ANIM_BUSY) { puts("FAIL: next maze not busy"); return 1; }
+    for (int k = 0; k < 40; k++) drawMaze(f++);
+    dump("B5_maze_time_new");
   }
   puts("sim5_b done");
   return 0;

@@ -9,6 +9,15 @@
 #pragma once
 #include "model.h"
 
+// Animated screens can tell the screen loop where they are, so it doesn't cut them off mid-act. Set every frame
+// (the loop resets it to ANIM_FREE when a screen comes up):
+//   ANIM_FREE  fine to leave whenever the screen's time is up
+//   ANIM_BUSY  in the middle of something: the screen stays past its time (at most 20 s more) until it's done
+//   ANIM_DONE  just finished a whole act: leave now if most of the screen's time (60%) has passed, rather than
+//              start another one that would be cut off
+enum { ANIM_FREE = 0, ANIM_BUSY = 1, ANIM_DONE = 2 };
+extern int animHint;
+
 // ---------------------------------------------------------------- render5a: clocks
 // split-flap board: HH:MM digits flip (top half falls over the bottom) when they change. Second row: `sub`
 // (e.g. "BUF VS MIA 1:00 CBS"), scrolled when too long; "" = date instead. Returns true on the frame a flip starts
@@ -43,7 +52,9 @@ void drawParty(int tool, int frame, bool shaken);
 // totalSec > 0 = done: flashing "TIME!".
 void drawSandTimer(int totalSec, int remainSec, int setSec, int frame);
 // maze: generate a random maze (recursive backtracker, 2-px cells on a 64x32 board), draw the carving, then solve
-// it with a glowing path, hold, start again. frame at 30 fps; restart when frame == 0.
+// it with a glowing path, hold, start again. frame at 30 fps; restart when frame == 0. The current time is built
+// into each maze as solid digits the passages wind around (set when the maze starts; a new maze every ~10 s).
+// Reports ANIM_BUSY until the solved maze has been on show for a moment, ANIM_DONE when the hold ends.
 void drawMaze(int frame);
 
 // ---------------------------------------------------------------- render5d: data screens

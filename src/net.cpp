@@ -26,7 +26,8 @@ static void prep(NetworkClientSecure &client) {
 
 // Read the whole body into PSRAM first, then parse. Parsing straight off the TLS stream gave up
 // ("IncompleteInput") whenever the network paused mid-download on big responses like ESPN's.
-static char *readBody(HTTPClient &http, size_t &len) {
+static bool chunkedComplete(const char *buf, size_t len);
+static char *readBody(HTTPClient &http, size_t &len, bool chunked = false) {
   NetworkClient *s = http.getStreamPtr();
   int expected = http.getSize();  // -1 if the server didn't say
   size_t cap = expected > 0 ? expected + 1 : 64 * 1024;
@@ -46,6 +47,7 @@ static char *readBody(HTTPClient &http, size_t &len) {
       }
       len += s->readBytes(buf + len, avail);
       last = millis();
+      if (chunked && chunkedComplete(buf, len)) break;  // a kept-alive connection never closes by itself
     } else if (!s->connected() || millis() - last > 15000) {
       break;  // server closed the connection, or nothing for 15 s
     } else {
@@ -53,6 +55,7 @@ static char *readBody(HTTPClient &http, size_t &len) {
     }
   }
   buf[len] = 0;
+  if (chunked) expected = -1;
   if (expected > 0 && (int)len < expected) Serial.printf("[net] short body: %u of %d bytes\n", (unsigned)len, expected);
   return buf;
 }
@@ -63,37 +66,158 @@ static String forLog(const String &url) {
   return q < 0 ? url : url.substring(0, q) + "?...";
 }
 
-int httpGetJson(const String &url, JsonDocument &doc, const JsonDocument *filter, const char *bearer) {
-  NetworkClientSecure client;
-  prep(client);
-  HTTPClient http;
-  http.useHTTP10(true);  // no chunked encoding
+// ---- connection reuse: one refresh pass makes several requests to the same host in a row (ESPN per league, Yahoo,
+// Microsoft Graph...). Each new TLS connection costs a handshake of ~1-2 s and a burst of memory, so the last few
+// hosts keep their connection open (HTTP/1.1 keep-alive) for a short while. Only one task at a time uses the
+// pool; anyone else, and any retry, gets a fresh connection.
+static const int POOL_N = 3;
+static const uint32_t POOL_IDLE_MS = 20000;  // servers drop idle keep-alive connections after 5-60 s anyway
+struct PoolConn {
+  String host;
+  NetworkClientSecure *client = nullptr;
+  HTTPClient *http = nullptr;  // kept too: its destructor closes the connection
+  uint32_t usedAt = 0;
+};
+static PoolConn pool[POOL_N];
+static SemaphoreHandle_t poolMtx = nullptr;
+
+static String hostOf(const String &url) {
+  int a = url.indexOf("://");
+  a = a < 0 ? 0 : a + 3;
+  int b = a;
+  while (b < (int)url.length() && url[b] != '/' && url[b] != '?') b++;
+  return url.substring(a, b);
+}
+static void poolDrop(PoolConn &pc) {
+  delete pc.http;
+  pc.http = nullptr;
+  if (pc.client) {
+    pc.client->stop();
+    delete pc.client;
+  }
+  pc.client = nullptr;
+  pc.host = "";
+}
+static PoolConn &poolFor(const String &host) {  // call with poolMtx held
+  PoolConn *oldest = &pool[0];
+  for (auto &pc : pool) {
+    if (pc.client && millis() - pc.usedAt > POOL_IDLE_MS) poolDrop(pc);  // let stale ones go, free their memory
+    if (pc.client && pc.host == host) return pc;
+  }
+  for (auto &pc : pool) {
+    if (!pc.client) {
+      oldest = &pc;
+      break;
+    }
+    if (pc.usedAt < oldest->usedAt) oldest = &pc;
+  }
+  poolDrop(*oldest);
+  oldest->client = new NetworkClientSecure();
+  oldest->http = new HTTPClient();
+  prep(*oldest->client);
+  oldest->host = host;
+  return *oldest;
+}
+
+// Chunked bodies (HTTP/1.1): undo the chunk framing in place. Returns false if the framing is broken.
+static bool dechunk(char *buf, size_t &len) {
+  size_t in = 0, out = 0;
+  for (;;) {
+    size_t eol = in;
+    while (eol + 1 < len && !(buf[eol] == '\r' && buf[eol + 1] == '\n')) eol++;
+    if (eol + 1 >= len) return false;
+    size_t n = strtoul(buf + in, nullptr, 16);
+    in = eol + 2;
+    if (n == 0) break;
+    if (in + n > len) return false;
+    memmove(buf + out, buf + in, n);
+    out += n;
+    in += n + 2;  // the chunk's trailing CRLF
+  }
+  len = out;
+  buf[len] = 0;
+  return true;
+}
+// chunked: everything up to and including the final "0" chunk and its blank line has arrived
+static bool chunkedComplete(const char *buf, size_t len) {
+  size_t in = 0;
+  for (;;) {
+    size_t eol = in;
+    while (eol + 1 < len && !(buf[eol] == '\r' && buf[eol + 1] == '\n')) eol++;
+    if (eol + 1 >= len) return false;
+    size_t n = strtoul(buf + in, nullptr, 16);
+    in = eol + 2;
+    if (n == 0) return len >= in + 2 && buf[len - 2] == '\r' && buf[len - 1] == '\n';
+    in += n + 2;
+    if (in > len) return false;
+  }
+}
+
+// One GET. pooled: over the kept-alive connection for this host (HTTP/1.1), else a one-off connection (HTTP/1.0,
+// closed after). Returns the HTTP code; on 200 the body is in *body (PSRAM, caller frees).
+static int getOnce(const String &url, const char *bearer, HTTPClient &http, NetworkClientSecure &client, bool pooled,
+                   char **body, size_t &len) {
+  http.useHTTP10(!pooled);  // HTTP/1.0: no chunked encoding, no keep-alive
+  http.setReuse(pooled);
   http.setTimeout(20000);
   http.setUserAgent("PixelPressbox/1.0 (ESP32 desk clock)");  // Wikipedia and icanhazdadjoke ask for one
   if (!http.begin(client, url)) return -1;
+  static const char *KEYS[] = {"Transfer-Encoding"};
+  http.collectHeaders(KEYS, 1);
   http.addHeader("Accept", "application/json");
   if (bearer) http.addHeader("Authorization", String("Bearer ") + bearer);
   int code = http.GET();
+  *body = nullptr;
   if (code == 200) {
-    size_t len = 0;
-    char *body = readBody(http, len);
-    if (!body) {
-      code = -3;
-    } else {
-      DeserializationError err = filter
-          ? deserializeJson(doc, body, len, DeserializationOption::Filter(*filter),
-                            DeserializationOption::NestingLimit(JSON_NESTING))
-          : deserializeJson(doc, body, len, DeserializationOption::NestingLimit(JSON_NESTING));
-      if (err) {
-        Serial.printf("JSON error %s (%u bytes) for %s\n", err.c_str(), (unsigned)len, forLog(url).c_str());
-        code = -2;
-      }
-      free(body);
+    bool chunked = http.header("Transfer-Encoding").equalsIgnoreCase("chunked");
+    *body = readBody(http, len, chunked);
+    if (*body && chunked && !dechunk(*body, len)) {
+      free(*body);
+      *body = nullptr;
+    }
+    if (!*body) code = -3;
+  }
+  if (code != 200) client.stop();  // don't keep a connection in an unknown state
+  http.end();                      // keeps the connection open when pooled and the server allows it
+  return code;
+}
+
+int httpGetJson(const String &url, JsonDocument &doc, const JsonDocument *filter, const char *bearer) {
+  if (!poolMtx) poolMtx = xSemaphoreCreateMutex();  // first call comes from setup / the net task
+  char *body = nullptr;
+  size_t len = 0;
+  int code;
+  bool pooled = poolMtx && xSemaphoreTake(poolMtx, 0) == pdTRUE;
+  if (pooled) {
+    PoolConn &pc = poolFor(hostOf(url));
+    bool reused = pc.client->connected();
+    code = getOnce(url, bearer, *pc.http, *pc.client, true, &body, len);
+    if (code < 0 && reused) {  // the server had quietly closed the kept connection: once more on a new one
+      pc.client->stop();
+      code = getOnce(url, bearer, *pc.http, *pc.client, true, &body, len);
+    }
+    pc.usedAt = millis();
+    if (!pc.client->connected()) poolDrop(pc);
+    xSemaphoreGive(poolMtx);
+  } else {
+    NetworkClientSecure client;
+    prep(client);
+    HTTPClient http;
+    code = getOnce(url, bearer, http, client, false, &body, len);
+  }
+  if (code == 200) {
+    DeserializationError err = filter
+        ? deserializeJson(doc, body, len, DeserializationOption::Filter(*filter),
+                          DeserializationOption::NestingLimit(JSON_NESTING))
+        : deserializeJson(doc, body, len, DeserializationOption::NestingLimit(JSON_NESTING));
+    if (err) {
+      Serial.printf("JSON error %s (%u bytes) for %s\n", err.c_str(), (unsigned)len, forLog(url).c_str());
+      code = -2;
     }
   } else {
     Serial.printf("[net] HTTP %d for %s\n", code, forLog(url).c_str());
   }
-  http.end();
+  free(body);
   return code;
 }
 

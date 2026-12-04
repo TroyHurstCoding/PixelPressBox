@@ -153,6 +153,7 @@ static void parseSettings(JsonDocument &d, Settings &c) {
   c.swapGreenBlue = d["panel"]["swap_green_blue"] | c.swapGreenBlue;
   c.clkPhase = d["panel"]["clk_phase"] | c.clkPhase;
   c.panelFlip = d["panel"]["flip"] | c.panelFlip;
+  c.panelRefresh = std::max(30, std::min(240, (int)(d["panel"]["refresh"] | c.panelRefresh)));
 
   c.soundOn = d["sound"]["enabled"] | c.soundOn;
   c.volume = d["sound"]["volume"] | c.volume;

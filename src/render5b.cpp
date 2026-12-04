@@ -629,10 +629,12 @@ void drawSandTimer(int totalSec, int remainSec, int setSec, int frame) {
   gfxEnd();
 }
 
+int animHint = ANIM_FREE;
+
 // =================================================================== MAZE
 #define MW 31
 #define MH 15
-enum { MZ_R = 1, MZ_D = 2, MZ_GEN = 4, MZ_SEEN = 8, MZ_PATH = 16 };
+enum { MZ_R = 1, MZ_D = 2, MZ_GEN = 4, MZ_SEEN = 8, MZ_PATH = 16, MZ_DIGIT = 128 };
 static uint8_t mz[MH][MW];       // bits above; bits 5-6 = direction to the BFS parent
 static uint16_t mq[MW * MH];     // DFS stack while carving, BFS queue while solving
 static int mqh = 0, mqt = 0;     // queue head/tail (mqt is the stack pointer while carving)
@@ -647,10 +649,48 @@ static bool mOpen(int x, int y, int d) {
     default: return y > 0 && (mz[y - 1][x] & MZ_D);
   }
 }
+// The time as solid 3x5-cell digits in the middle rows (5-9). Digit cells are marked carved-already so the maze
+// winds around them; holes inside 0/6/8/9 are sealed off and stay wall. Rows 0-4 and 10-14 stay free, so the
+// entrance (top left) and exit (bottom right) always connect.
+static const uint16_t MZ_FONT[10] = {  // 15 bits, row by row from the top, left bit first
+    0x7B6F, 0x2C97, 0x73E7, 0x72CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF};
+static const int MZ_TOP = 5;
+static int mColonX = -1;
+static void mazeDigit(int d, int x0) {
+  for (int r = 0; r < 5; r++)
+    for (int c = 0; c < 3; c++)
+      if (MZ_FONT[d] >> (14 - (r * 3 + c)) & 1) mz[MZ_TOP + r][x0 + c] |= MZ_GEN | MZ_DIGIT;
+}
+static void mazeTime() {
+  time_t now = time(nullptr);
+  struct tm t;
+  localtime_r(&now, &t);
+  int h = t.tm_hour;
+  if (CFG.twelveHour) h = h % 12 ? h % 12 : 12;
+  int dig[4], n = 0;
+  if (h >= 10 || !CFG.twelveHour) dig[n++] = h / 10;
+  dig[n++] = h % 10;
+  dig[n++] = t.tm_min / 10;
+  dig[n++] = t.tm_min % 10;
+  int w = n * 4 - 1 + 2;  // 3 wide + 1 gap per digit, the colon takes 1 + 1 gap
+  int x = (MW - w) / 2;
+  for (int i = 0; i < n; i++) {
+    if (i == n - 2) {  // colon before the minutes
+      mColonX = x;
+      mz[MZ_TOP + 1][x] |= MZ_GEN | MZ_DIGIT;
+      mz[MZ_TOP + 3][x] |= MZ_GEN | MZ_DIGIT;
+      x += 2;
+    }
+    mazeDigit(dig[i], x);
+    x += 4;
+  }
+}
 static void mazeReset() {
   memset(mz, 0, sizeof(mz));
   rndMix();
-  int sx = rr(MW), sy = rr(MH);
+  mazeTime();
+  int sx = rr(MW), sy = rr(MH - 5);  // start carving outside the digit rows (never in a sealed hole)
+  if (sy >= MZ_TOP) sy += 5;
   mz[sy][sx] |= MZ_GEN;
   mq[0] = (uint16_t)(sy * MW + sx);
   mqt = 1;
@@ -706,7 +746,7 @@ static uint32_t mazePathCol(int x, int y, int frame) {
 }
 
 void drawMaze(int frame) {
-  if (frame == 0) {
+  if (frame == 0 || mColonX < 0) {  // (mColonX < 0: resumed after a restart with no maze built yet)
     mazeReset();
     mFrame = 0;
   }
@@ -730,13 +770,24 @@ void drawMaze(int frame) {
   } else {
     if (++mHold > 100) { mazeReset(); }
   }
+  // the solved maze shows for 1.5 s before the screen may move on; at the end of the hold it has done a whole act
+  animHint = mPhase < 3 || mHold < 45 ? ANIM_BUSY : mHold == 100 ? ANIM_DONE : ANIM_FREE;
 
   gfxBegin();
   const uint32_t WALL = 0x2C44D8, FLOOD = 0x0C4C5E;
+  const uint32_t DIGIT = 0xFFFFFF, COLON_OFF = 0x606070;
   fill(0, 0, 63, 31, WALL);
   for (int y = 0; y < MH; y++)
     for (int x = 0; x < MW; x++) {
       uint8_t v = mz[y][x];
+      if (v & MZ_DIGIT) {  // solid time digits: the cell, joined to digit cells right and below
+        uint32_t dc = x == mColonX && (time(nullptr) & 1) ? COLON_OFF : DIGIT;
+        int sx = 2 * x + 1, sy = 2 * y + 1;
+        px(sx, sy, dc);
+        if (x < MW - 1 && (mz[y][x + 1] & MZ_DIGIT)) px(sx + 1, sy, dc);
+        if (y < MH - 1 && (mz[y + 1][x] & MZ_DIGIT)) px(sx, sy + 1, dc);
+        continue;
+      }
       if (!(v & MZ_GEN)) continue;
       int sx = 2 * x + 1, sy = 2 * y + 1;
       uint32_t cc = 0x000000;

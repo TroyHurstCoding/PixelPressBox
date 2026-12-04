@@ -111,6 +111,9 @@ bool displayBegin() {
   cfg.driver = driverFromName(CFG.panelDriver);
   cfg.clkphase = CFG.clkPhase;
   cfg.double_buff = true;  // draw off-screen, then flip -> no flicker
+  // A faster refresh means a flip waits less (each one waits for the current refresh to end) and smoother motion.
+  // The library gets there by giving the dimmest colour steps less time, so very dim shades can look coarser.
+  cfg.min_refresh_rate = CFG.panelRefresh;
   dma = new MirroredPanel(cfg);
   if (!dma->begin()) return false;
   dma->setBrightness8(CFG.brightness);

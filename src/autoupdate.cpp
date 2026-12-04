@@ -65,6 +65,10 @@ String checkForUpdate() {
   size_t size = m["size"] | 0;
   if (!ver.length() || !bin.length()) return status = "Update check failed: bad manifest";
   if (ver == FW_VERSION) return status = "Up to date (" + ver + ")";
+  // Only ever move forward: versions are YYYY.MM.DD-HHMM, so text order is date order. A manifest that lags
+  // behind the clock (a build flashed over USB, a push that didn't happen) must not roll it back overnight.
+  if (ver.length() != strlen(FW_VERSION) || ver < String(FW_VERSION))
+    return status = "Up to date (" FW_VERSION "; GitHub has older " + ver + ")";
   Serial.printf("[update] %s -> %s\n", FW_VERSION, ver.c_str());
   // the first TLS connection to GitHub's file host sometimes fails (HTTP -1); a missed nightly check would
   // otherwise wait a whole day, so try a few times

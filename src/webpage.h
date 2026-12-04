@@ -210,6 +210,7 @@ const SYS={acct:[
  panf:[
  ['panel.driver','Panel chip','sel',{SHIFTREG:'Standard',FM6126A:'FM6126A',ICN2038S:'ICN2038S',FM6124:'FM6124',MBI5124:'MBI5124'},0,'Change only if the screen is blank or garbled'],
  ['panel.flip','Turn the picture upside down','sw',0,0,'If the LED panel is installed the other way up'],
+ ['panel.refresh','Refresh rate','sel',{60:'60 Hz (smoothest dim colours)',90:'90 Hz',120:'120 Hz (smoother motion)',180:'180 Hz'},0,'Takes effect after a restart. Lower it if dim colours look blotchy'],
  ['panel.swap_green_blue','Swap green and blue','sw']],
  updf:[['auto_update.enabled','Update automatically','sw'],['auto_update.hour','Check at','sel',H]]};
 // every screen: [settings key, name, the card's key on the clock ('' = several, e.g. one per game), what it is]
